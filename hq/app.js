@@ -111,10 +111,22 @@ const MAINT_BASE=["Verify a restorable website backup","Review platform and plug
 let S={session:null,items:[],page:"overview",siteId:null,tab:"overview",search:"",filter:"All",menu:false,loading:false,error:"",saving:false};
 const $=s=>document.querySelector(s);
 function e(v){return String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-function list(kind){return S.items.filter(x=>x.kind===kind);}
-function byId(kind,id){return list(kind).find(x=>x.id===id);}
+// Rebuild indexes only when the loaded record array changes. Keep list() copy semantics.
+let indexedItems=null, recordsByKind=new Map(), recordsById=new Map();
+function indexRecords(){
+ if(indexedItems===S.items)return;
+ indexedItems=S.items;
+ recordsByKind=new Map();recordsById=new Map();
+ for(const item of S.items){
+  if(!recordsByKind.has(item.kind)){recordsByKind.set(item.kind,[]);recordsById.set(item.kind,new Map());}
+  recordsByKind.get(item.kind).push(item);
+  const ids=recordsById.get(item.kind);if(!ids.has(item.id))ids.set(item.id,item);
+ }
+}
+function list(kind){indexRecords();return (recordsByKind.get(kind)||[]).slice();}
+function byId(kind,id){indexRecords();return recordsById.get(kind)?.get(id);}
 function name(kind,id){const x=byId(kind,id);return x?(x.company||x.name||x.title||x.reference||"Untitled"):"—";}
-function money(v){return new Intl.NumberFormat("en-ZA",{style:"currency",currency:"ZAR",maximumFractionDigits:0}).format(Number(v)||0);}
+function money(v){return new Intl.NumberFormat("en-ZA",{style:"currency",currency:"ZAR",maximumFractionDigits:2}).format(Number(v)||0);}
 function today(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
 function fmtDate(x){if(!x||!/^\d{4}-\d{2}-\d{2}$/.test(x))return "—";const d=new Date(x+"T12:00:00");return Number.isFinite(d.getTime())?d.toLocaleDateString("en-ZA",{day:"numeric",month:"short",year:"numeric"}):"—";}
 function daysTo(x){if(!x||!/^\d{4}-\d{2}-\d{2}$/.test(x))return null;return Math.round((new Date(x+"T12:00:00")-new Date(today()+"T12:00:00"))/86400000);}
@@ -137,12 +149,32 @@ async function db(method,params="",body,again=false){
  if(r.status===401&&!again){await renewSession();return db(method,params,body,true);}
  return readResponse(r);
 }
+let loadSequence=0;
 async function fetchItems(){
+ if(!S.session)return false;
+ const sequence=++loadSequence,ownerId=S.session.id;
+ const current=()=>sequence===loadSequence&&!!S.session&&S.session.id===ownerId;
  S.loading=true;S.error="";render();
- try{const items=[];for(let offset=0;offset<10000;offset+=1000){const chunk=await db("GET","?select=id,kind,payload,created_at,updated_at&order=created_at.desc&limit=1000&offset="+offset);if(!Array.isArray(chunk))throw Error("Unexpected data format.");items.push(...chunk);if(chunk.length<1000)break;}
- S.items=items.filter(x=>F[x.kind]&&x.payload&&typeof x.payload==="object").map(x=>Object.assign({},x.payload,{id:x.id,kind:x.kind,createdAt:x.created_at}));}
- catch(err){S.error=err.message||"Data could not load.";if(/JWT|refresh|session expired/i.test(S.error)){storeSession(null);S.items=[];}}
- finally{S.loading=false;render();}
+ try{
+  const items=[];let capped=false;
+  for(let offset=0;offset<10000;offset+=1000){
+   const chunk=await db("GET","?select=id,kind,payload,created_at,updated_at&order=created_at.desc,id.desc&limit=1000&offset="+offset);
+   if(!current())return false;
+   if(!Array.isArray(chunk))throw Error("Unexpected data format.");
+   items.push(...chunk);if(chunk.length<1000)break;
+   if(offset===9000)capped=true;
+  }
+  S.items=items.filter(x=>Object.hasOwn(F,x.kind)&&x.payload&&typeof x.payload==="object"&&!Array.isArray(x.payload)).map(x=>Object.assign({},x.payload,{id:x.id,kind:x.kind,createdAt:x.created_at}));
+  if(capped)S.error="Workspace reached the 10,000-record display limit; additional records may not be shown.";
+  return true;
+ }catch(err){
+  if(!current())return false;
+  S.error=err.message||"Data could not load.";
+  if(/JWT|refresh|session expired/i.test(S.error)){storeSession(null);S.items=[];}
+  return false;
+ }finally{
+  if(sequence===loadSequence){S.loading=false;render();}
+ }
 }
 async function add(kind,payload){await db("POST","",{kind,payload});await fetchItems();}
 async function modify(id,payload){await db("PATCH","?id=eq."+encodeURIComponent(id),{payload,updated_at:new Date().toISOString()});await fetchItems();}
@@ -283,15 +315,17 @@ document.addEventListener("keydown",ev=>{if(ev.key==="/"&&!["INPUT","TEXTAREA"].
 /* SWAYMARK HQ background enquiry checker (new leads only). */
 let enquiryPollBusy=false;
 async function checkNewWebsiteEnquiries(){
-  if(enquiryPollBusy||!S.session||S.loading||S.saving||document.visibilityState!=="visible"||document.querySelector("#edit-dialog"))return;
-  enquiryPollBusy=true;
-  try{
-    const recent=await db("GET","?select=id,kind&kind=eq.enquiries&order=created_at.desc&limit=30");
-    if(Array.isArray(recent)&&recent.some(r=>!S.items.some(x=>x.id===r.id))){
-      await fetchItems();
-      if(recent.some(r=>S.items.some(x=>x.id===r.id)))notice("New enquiry received in SWAYMARK HQ.");
-    }
-  }catch{}finally{enquiryPollBusy=false;}
+ const canPoll=()=>!!S.session&&!S.loading&&!S.saving&&document.visibilityState==="visible"&&!document.querySelector("#edit-dialog");
+ if(enquiryPollBusy||!canPoll())return;
+ enquiryPollBusy=true;
+ const ownerId=S.session.id;
+ try{
+  const recent=await db("GET","?select=id,kind&kind=eq.enquiries&order=created_at.desc,id.desc&limit=30");
+  if(!canPoll()||S.session.id!==ownerId||!Array.isArray(recent))return;
+  const unseen=recent.filter(r=>r.kind==="enquiries"&&!byId("enquiries",r.id)).map(r=>r.id);
+  if(!unseen.length)return;
+  if(await fetchItems()&&S.session?.id===ownerId&&unseen.some(id=>byId("enquiries",id)))notice("New enquiry received in SWAYMARK HQ.");
+ }catch{}finally{enquiryPollBusy=false;}
 }
 window.setInterval(checkNewWebsiteEnquiries,60000);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")checkNewWebsiteEnquiries();});
