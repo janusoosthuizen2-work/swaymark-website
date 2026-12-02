@@ -17,6 +17,16 @@ jobs:
         run: |
           node --check assets/script.js
           node --check assets/config.js
+          node --check assets/enquiry-sync.js
+          node --check app/config.js
+          node --check app/secure.js
+          node --check app/sw.js
+          node --check hub/app.js
+          node --check hub/sw.js
+          node --check hq/app.js
+          node --input-type=module --check < functions/api/enquiry.js
+      - name: Test HQ runtime with mocked database and browser
+        run: node --test tools/hq-runtime/check.mjs
   hq-schema:
     runs-on: ubuntu-latest
     steps:
