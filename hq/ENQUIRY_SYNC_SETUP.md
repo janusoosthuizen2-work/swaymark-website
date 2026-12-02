@@ -1,6 +1,25 @@
 # SWAYMARK HQ — automatic website enquiry syncing
 
-Status: **prepared and deployed, but not activated** (17 November 2026). Do not claim that form enquiries reach HQ until the Turnstile credentials and a live end-to-end test have succeeded.
+## Set up the HQ database
+
+1. For a fresh, SWAYMARK-owned Supabase project, run [the base schema](../app/database.sql). It creates the records table, owner policies, grants and indexes. For an existing installation of that schema, start at step 2.
+2. Apply the SQL files in [HQ migrations](migrations/) in filename order, starting with [001_record_kinds.sql](migrations/001_record_kinds.sql). It expands the table's existing `kind` check to the 14 types used by HQ. The standalone `/app/` uses the base schema on its own.
+3. Verify the resulting definition with this read-only query. The result should include `enquiries`, `clients`, `quotes`, `bookings`, `projects`, `tasks`, `finance`, `websites`, `seo`, `maintenance`, `domains`, `content`, `campaigns` and `settings`.
+
+   ```sql
+   select pg_get_constraintdef(oid)
+   from pg_constraint
+   where conrelid = 'public.swaymark_items'::regclass
+     and conname = 'swaymark_items_kind_check';
+   ```
+
+The production table already supported all 14 types when checked on 2 December 2026. It needs no migration for this change. CI tests the setup in a disposable database.
+
+For a separate HQ deployment, point the HQ client in `hq/app.js` and its connection policy in `_headers` at the new project, using only its publishable key in the browser. Follow the [base app guide](../app/README.md) for owner access and Data API settings. Before enabling website enquiry syncing on that deployment, configure its browser endpoint, Edge Function target project, owner and allowed website origin.
+
+## Website enquiry status
+
+The deployed website enabled HQ mirroring in its public configuration. End-to-end delivery to HQ and the business inbox still needs verification.
 
 ## How it works
 - Public website contact form remains a normal FormSubmit.co email form targeting `swaymark.studio@gmail.com`. FormSubmit needs one-time activation for that new recipient.

@@ -17,3 +17,16 @@ jobs:
         run: |
           node --check assets/script.js
           node --check assets/config.js
+  hq-schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the in-memory PostgreSQL test dependency
+        working-directory: tools/hq-schema
+        run: npm ci --ignore-scripts
+      - name: Check fresh HQ setup and upgrade against the HQ app
+        working-directory: tools/hq-schema
+        run: npm test
