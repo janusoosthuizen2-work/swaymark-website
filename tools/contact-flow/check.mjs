@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { after, before, test } from "node:test";
+import { chromium } from "playwright-core";
+
+const site = "https://swaymark.pages.dev";
+const emailAction = "https://formsubmit.co/swaymark.studio@gmail.com";
+const hqAction = "https://glopetsbjaoxutjghgdo.supabase.co/functions/v1/swaymark-public-enquiry";
+const challenge = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+const root = new URL("../../", import.meta.url);
+let browser;
+before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH }); });
+after(async () => { await browser?.close(); });
+
+async function fixture(t, { widget = true, hq = "saved", javascript = true, width = 1280 } = {}) {
+  const context = await browser.newContext({ javaScriptEnabled: javascript, reducedMotion: "reduce", viewport: { width, height: 850 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const emailPosts = [], hqPosts = [], errors = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  page.on("pageerror", error => errors.push(error.message));
+  // Intercept every request, including native POST navigations. No test contacts a live provider.
+  await context.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.url() === emailAction) {
+      assert.equal(req.method(), "POST");
+      emailPosts.push(new URLSearchParams(req.postData()));
+      return route.fulfill({ contentType: "text/html", body: "<title>Email provider</title>Spam check" });
+    }
+    if (req.url() === hqAction) {
+      hqPosts.push(req.postDataJSON());
+      if (hq === "pending") await gate;
+      if (hq === "offline") return route.abort("failed");
+      return route.fulfill({ status: hq === "reject" ? 503 : 201, json: { synced: hq !== "reject" } });
+    }
+    if (req.url() === challenge) {
+      if (!widget) return route.abort("failed");
+      return route.fulfill({ contentType: "application/javascript", body:
+        'window.turnstile = {render(el, options) { window.verification = options; options.callback("test-token"); return "widget"; }, reset() {} };'
+      });
+    }
+    if (url.origin !== site) throw Error("Unexpected network request: " + url);
+    let path = url.pathname.slice(1) || "index";
+    if (!path.includes(".")) path += ".html";
+    return route.fulfill({ path: fileURLToPath(new URL(path, root)) });
+  });
+  return { page, emailPosts, hqPosts, release, errors };
+}
+
+async function fillEnquiry(page) {
+  await page.getByLabel("Your name").fill("Test Customer");
+  await page.getByLabel("Your email").fill("test@example.invalid");
+  await page.getByLabel("Business / brand name").fill("Test Studio");
+  await page.getByLabel("How can I help?").selectOption({ label: "New website" });
+  await page.getByLabel("Tell me about your project").fill("Please scope a mobile-friendly service page.");
+  await page.getByRole("checkbox").check();
+}
+const submit = page => page.getByRole("button", { name: "Send enquiry" });
+
+test("homepage quote and all service offers reach a valid, editable selection", async t => {
+  const { page, errors } = await fixture(t, { width: 375 });
+  await page.goto(site);
+  await page.getByRole("link", { name: "Request a project quote", exact: true }).first().click();
+  assert.equal(new URL(page.url()).hash, "#project-enquiry");
+  for (const path of ["/", "/services"]) {
+    await page.goto(site + path);
+    const links = await page.locator('a[href*="?service="]').evaluateAll(items => items.map(a => a.href));
+    assert.ok(links.length >= 3);
+    for (const link of links) {
+      await page.goto(link);
+      assert.equal(await page.locator("#service option:checked").getAttribute("data-service"), new URL(link).searchParams.get("service"));
+      assert.equal(await page.locator("#project-enquiry").count(), 1);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+  }
+  await page.goto(site + "/contact?service=unknown");
+  assert.equal(await page.locator("#service").inputValue(), "");
+  await page.locator("#service").selectOption({ label: "Website redesign" });
+  assert.equal(await page.locator("#service").inputValue(), "Website redesign");
+  assert.deepEqual(errors, []);
+});
+
+for (const hq of ["saved", "reject", "offline", "pending"]) {
+  test("one email handoff when HQ is " + hq, async t => {
+    const { page, emailPosts, hqPosts, release, errors } = await fixture(t, { hq });
+    await page.goto(site + "/contact");
+    await page.waitForFunction(() => window.verification);
+    await fillEnquiry(page);
+    if (hq === "pending") await page.clock.install();
+    const request = page.waitForRequest(hqAction);
+    const navigation = page.waitForURL(emailAction);
+    // The second requestSubmit simulates a repeated submit during the first attempt.
+    await page.evaluate(() => { const f = document.querySelector("form"); f.requestSubmit(); f.requestSubmit(); });
+    await request;
+    if (hq === "pending") {
+      assert.equal(await submit(page).isDisabled(), true);
+      assert.equal(await page.getByLabel("Your email").isDisabled(), true);
+      await page.clock.fastForward(9100);
+    }
+    try { await navigation; } finally { release(); }
+    assert.equal(hqPosts.length, 1);
+    assert.equal(hqPosts[0].consent, true);
+    assert.equal(hqPosts[0].turnstileToken, "test-token");
+    assert.equal(emailPosts.length, 1);
+    for (const field of ["name", "email", "business", "service", "timeframe", "message"]) {
+      assert.equal(emailPosts[0].get(field), hqPosts[0][field]);
+    }
+    assert.equal(emailPosts[0].get("_next"), site + "/thanks");
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const mode of ["without JavaScript", "with the widget blocked", "with an expired check"]) {
+  test("native email and validation " + mode, async t => {
+    const { page, hqPosts, emailPosts } = await fixture(t, {
+      javascript: mode !== "without JavaScript", widget: mode !== "with the widget blocked"
+    });
+    await page.goto(site + "/contact");
+    await submit(page).click();
+    assert.equal(page.url(), site + "/contact");
+    await fillEnquiry(page);
+    if (mode === "with an expired check") await page.evaluate(() => window.verification["expired-callback"]());
+    await Promise.all([page.waitForURL(emailAction), submit(page).click()]);
+    assert.equal(hqPosts.length, 0);
+    assert.equal(emailPosts.length, 1);
+    assert.equal(emailPosts[0].get("service"), "New website");
+    assert.equal(emailPosts[0].get("privacy_ack"), "on");
+  });
+}
+
+test("direct email and manual copy retain the project when clipboard access fails", async t => {
+  const { page, emailPosts, hqPosts } = await fixture(t);
+  await page.goto(site + "/contact");
+  await fillEnquiry(page);
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText() { throw Error("denied"); } } }));
+  await page.getByText("Having trouble sending the form?").click();
+  await page.getByRole("button", { name: "Copy project details" }).click();
+  const copied = await page.getByLabel("Project details to copy").inputValue();
+  assert.ok(copied.includes("Project: Please scope a mobile-friendly service page."));
+  assert.ok(!copied.includes("token") && !copied.includes("privacy_ack"));
+  assert.equal(await page.locator(".enquiry-alternative a").first().getAttribute("href"), "mailto:swaymark.studio@gmail.com");
+  assert.equal(emailPosts.length + hqPosts.length, 0);
+});
+
+test("leaving during HQ sync cancels the handoff and restores the form on return", async t => {
+  const { page, emailPosts, release } = await fixture(t, { hq: "pending" });
+  await page.goto(site + "/contact");
+  await fillEnquiry(page);
+  const request = page.waitForRequest(hqAction);
+  await page.evaluate(() => document.querySelector("form").requestSubmit());
+  await request;
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  release();
+  assert.equal(await submit(page).isEnabled(), true);
+  assert.equal(await page.getByLabel("Your email").isEnabled(), true);
+  assert.equal(emailPosts.length, 0);
+  await Promise.all([page.waitForURL(emailAction), submit(page).click()]);
+  assert.equal(emailPosts.length, 1);
+});

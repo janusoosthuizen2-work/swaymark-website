@@ -512,3 +512,12 @@ body { background: #f8f9f3; }
 .sw-form-ack a{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .sw-sync-captcha{margin-bottom:10px;min-height:0}
 .sw-sync-status{font-size:12px;line-height:1.5;color:#526d57;margin:0 0 12px}
+
+.quote-note { color: #c5d4c9; font-size: .9rem; margin: 20px 0 0; }
+#project-enquiry { min-width: 0; }
+.enquiry-alternative { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 18px; font-size: .9rem; }
+.enquiry-alternative summary { cursor: pointer; font-weight: 730; }
+.enquiry-alternative a { text-decoration: underline; overflow-wrap: anywhere; }
+.enquiry-alternative textarea { width: 100%; min-height: 9em; }
+.enquiry-alternative [hidden] { display: none; }
+.sw-sync-captcha, .sw-sync-status { flex-basis: 100%; }

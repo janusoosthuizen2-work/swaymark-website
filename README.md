@@ -10,7 +10,7 @@ Professional, fast, accessible seven-page static business website for SWAYMARK.
 - Business enquiries: swaymark.studio@gmail.com and 070 434 7735 (both public)
 - Contact form: native HTTPS POST to FormSubmit.co (free external service), with default reCAPTCHA and a hidden spam honeypot. Submission is emailed to swaymark.studio@gmail.com after new-recipient email activation (requires verification after changing the destination mailbox). No custom server/API credentials are stored in client code. FormSubmit archives submissions for 30 days according to its documentation.
 - Form handling: branded `thanks.html` after a completed submission and any spam challenge. An earlier form test went to the former personal mailbox. Verify the new SWAYMARK Gmail destination with FormSubmit and send a fresh test before relying on email delivery.
-- No advertising trackers, analytics, paid fonts or third-party JavaScript on the SWAYMARK pages. Submitting the form transfers data to FormSubmit; its reCAPTCHA challenge may involve Google's cookies/technical processing.
+- The contact page loads Cloudflare Turnstile when HQ enquiry syncing is enabled. Verified submissions attempt an HQ copy before the native FormSubmit handoff. If the widget is unavailable or the HQ request times out, the email form still works independently. Visitors can also copy their project details and email or call directly. See the [delivery verification guide](hq/ENQUIRY_SYNC_SETUP.md#website-enquiry-status).
 - SEO: unique metadata, canonical URLs, JSON-LD, sitemap.xml, index/follow. Search Console verification and sitemap submission still require a verified site owner.
 
 ## Included pages
@@ -23,6 +23,10 @@ Seven indexable pages: Home, Services, Selected Work, About, Contact, Privacy, T
 - No provider can guarantee 100/100 Lighthouse in every environment, or a particular Google ranking/indexing date.
 
 ## Preview/test
+The [service guide](sales/swaymark-services.pdf) is ready to share with prospects. The [enquiry and quote templates](sales/enquiry-and-quote-templates.md) cover the first reply, discovery, written scope and follow-up.
+
+The contact browser checks run from `tools/contact-flow` with `npm ci`, `npx playwright-core install --only-shell chromium` and `npm test`. They use local copies of the pages and simulate the external providers. To use an existing Chromium browser, set `CHROMIUM_PATH` to its executable.
+
 From this directory run `python -m http.server 8000` then browse http://127.0.0.1:8000.
 For new domain hosting, update canonical references with `python tools/prepare_launch.py --url https://your-actual-domain.example/` after the new domain is working.
 

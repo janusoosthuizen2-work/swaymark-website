@@ -1,0 +1,6 @@
+{
+  "name": "swaymark-contact-flow-check",
+  "private": true,
+  "scripts": { "test": "node --test check.mjs" },
+  "devDependencies": { "playwright-core": "1.62.1" }
+}

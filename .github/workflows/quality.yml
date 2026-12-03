@@ -27,6 +27,12 @@ jobs:
           node --input-type=module --check < functions/api/enquiry.js
       - name: Test HQ runtime with mocked database and browser
         run: node --test tools/hq-runtime/check.mjs
+      - name: Test the quote journey and enquiry fallback in Chromium
+        working-directory: tools/contact-flow
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright-core install --with-deps --only-shell chromium
+          npm test
   hq-schema:
     runs-on: ubuntu-latest
     steps:
