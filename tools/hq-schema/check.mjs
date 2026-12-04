@@ -51,6 +51,11 @@ async function checkSetup(upgrade) {
       assert.deepEqual(result.rows, [legacyRow], "The migration changed the existing record");
     }
 
+    for (const table of ["swaymark_push_keys", "swaymark_push_tokens", "swaymark_push_devices"]) {
+      const {rows} = await db.query("select relrowsecurity, has_table_privilege('anon',oid,'select') a, has_table_privilege('authenticated',oid,'select') b, has_table_privilege('service_role',oid,'select') s from pg_class where relname=$1", [table]);
+      assert.deepEqual(rows, [{relrowsecurity:true, a:false, b:false, s:true}]);
+    }
+
     const { rows } = await db.query(
       "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint " +
       "WHERE conrelid = 'public.swaymark_items'::regclass " +
