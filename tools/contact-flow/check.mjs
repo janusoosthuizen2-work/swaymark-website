@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
@@ -7,17 +8,19 @@ const site = "https://swaymark.pages.dev";
 const emailAction = "https://formsubmit.co/swaymark.studio@gmail.com";
 const hqAction = "https://glopetsbjaoxutjghgdo.supabase.co/functions/v1/swaymark-public-enquiry";
 const challenge = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+const testGtm = "https://www.googletagmanager.com/gtm.js?id=GTM-SWAYTEST";
+const preview = "https://swaymark-preview.pages.dev";
 const root = new URL("../../", import.meta.url);
 let browser;
 before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { widget = true, hq = "saved", javascript = true, width = 1280 } = {}) {
-  const context = await browser.newContext({ javaScriptEnabled: javascript, reducedMotion: "reduce", viewport: { width, height: 850 } });
+async function fixture(t, { widget = true, hq = "saved", javascript = true, width = 1280, analytics = false } = {}) {
+  const context = await browser.newContext({ javaScriptEnabled: javascript, reducedMotion: "reduce", serviceWorkers: "block", viewport: { width, height: 850 } });
   t.after(() => context.close());
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
-  const emailPosts = [], hqPosts = [], errors = [];
+  const emailPosts = [], hqPosts = [], tagRequests = [], errors = [];
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   page.on("pageerror", error => errors.push(error.message));
@@ -27,8 +30,11 @@ async function fixture(t, { widget = true, hq = "saved", javascript = true, widt
     const url = new URL(req.url());
     if (req.url() === emailAction) {
       assert.equal(req.method(), "POST");
-      emailPosts.push(new URLSearchParams(req.postData()));
-      return route.fulfill({ contentType: "text/html", body: "<title>Email provider</title>Spam check" });
+      const form = new URLSearchParams(req.postData());
+      emailPosts.push(form);
+      const next = form.get("_next");
+      assert.match(next, /^https:\/\/swaymark\.pages\.dev\/thanks(?:#enquiry-confirmation=[a-f0-9-]{36})?$/);
+      return route.fulfill({ contentType: "text/html", body: `<title>Email provider</title><a href="${next}">Finish spam check</a>` });
     }
     if (req.url() === hqAction) {
       hqPosts.push(req.postDataJSON());
@@ -42,12 +48,23 @@ async function fixture(t, { widget = true, hq = "saved", javascript = true, widt
         'window.turnstile = {render(el, options) { window.verification = options; options.callback("test-token"); return "widget"; }, reset() {} };'
       });
     }
-    if (url.origin !== site) throw Error("Unexpected network request: " + url);
-    let path = url.pathname.slice(1) || "index";
+    if (req.url() === testGtm && analytics) {
+      tagRequests.push(req.url());
+      return route.fulfill({ contentType: "application/javascript", body: 'document.cookie = "_ga_TEST=sample; Path=/; Secure";' });
+    }
+    if (url.origin !== site && url.origin !== preview) throw Error("Unexpected network request: " + url);
+    if (url.pathname === "/assets/config.js") {
+      const body = await readFile(new URL("assets/config.js", root), "utf8");
+      const ids = analytics ? { containerId: "GTM-SWAYTEST", measurementId: "G-SWAYTEST" } : { containerId: "", measurementId: "" };
+      return route.fulfill({ contentType: "application/javascript", body: body +
+        `\nObject.assign(window.SWAYMARK_CONFIG.analytics, ${JSON.stringify(ids)});` });
+    }
+    let path = url.pathname.slice(1);
+    if (!path || path.endsWith("/")) path += "index";
     if (!path.includes(".")) path += ".html";
     return route.fulfill({ path: fileURLToPath(new URL(path, root)) });
   });
-  return { page, emailPosts, hqPosts, release, errors };
+  return { page, emailPosts, hqPosts, tagRequests, release, errors };
 }
 
 async function fillEnquiry(page) {
@@ -63,6 +80,7 @@ const submit = page => page.getByRole("button", { name: "Send enquiry" });
 test("homepage quote and all service offers reach a valid, editable selection", async t => {
   const { page, errors } = await fixture(t, { width: 375 });
   await page.goto(site);
+  assert.equal(await page.getByRole("button", { name: "Analytics settings" }).count(), 0);
   await page.getByRole("link", { name: "Request a project quote", exact: true }).first().click();
   assert.equal(new URL(page.url()).hash, "#project-enquiry");
   for (const path of ["/", "/services"]) {
@@ -162,4 +180,84 @@ test("leaving during HQ sync cancels the handoff and restores the form on return
   assert.equal(emailPosts.length, 0);
   await Promise.all([page.waitForURL(emailAction), submit(page).click()]);
   assert.equal(emailPosts.length, 1);
+});
+
+const analyticsEvents = page => page.evaluate(() => (window.dataLayer || []).map(entry => entry.event).filter(Boolean));
+const allowAnalytics = page => page.getByRole("button", { name: "Allow analytics" }).click();
+const declineAnalytics = page => page.getByRole("button", { name: "Decline", exact: true }).click();
+
+test("analytics waits for consent, sanitizes page data, and stops after withdrawal", async t => {
+  const { page, tagRequests, errors } = await fixture(t, { analytics: true, width: 375 });
+  await page.goto(site + "/contact?email=visitor@example.invalid#project-enquiry", { referer: site + "/services?secret=example" });
+  assert.ok(await page.getByRole("heading", { name: "Optional analytics" }).isVisible());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(await analyticsEvents(page), []);
+  assert.equal(tagRequests.length, 0);
+  await declineAnalytics(page);
+  await page.reload();
+  assert.equal(await page.getByRole("heading", { name: "Optional analytics" }).isVisible(), false);
+  assert.equal(tagRequests.length, 0);
+
+  await page.goto(site + "/contact?email=visitor@example.invalid#project-enquiry", { referer: site + "/services?secret=example" });
+  await page.getByRole("button", { name: "Analytics settings" }).click();
+  await allowAnalytics(page);
+  await page.waitForFunction(() => document.cookie.includes("_ga_TEST="));
+  assert.equal(tagRequests.length, 1);
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+  const layer = await page.evaluate(() => window.dataLayer);
+  assert.equal(layer[0][2].analytics_storage, "denied");
+  assert.equal(layer[0][2].ad_storage, "denied");
+  assert.deepEqual(layer[1][2], { analytics_storage: "granted" });
+  assert.deepEqual(layer[2], { sw_page_location: site + "/contact", sw_page_referrer: site + "/services" });
+  await page.evaluate(() => window.addEventListener("click", event => event.preventDefault()));
+  await page.locator('a[href^="mailto:"]').first().click();
+  await page.locator('a[href^="tel:"]').first().click();
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view", "email_click", "phone_click"]);
+
+  await page.getByRole("button", { name: "Analytics settings" }).click();
+  await Promise.all([page.waitForEvent("load"), declineAnalytics(page)]);
+  assert.equal(await page.evaluate(() => document.cookie.includes("_ga_TEST=")), false);
+  assert.deepEqual(await analyticsEvents(page), []);
+  assert.equal(tagRequests.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+for (const widget of [true, false]) {
+  test(`only the provider return records one lead when the HQ widget is ${widget ? "ready" : "blocked"}`, async t => {
+    const { page, emailPosts, errors } = await fixture(t, { analytics: true, widget });
+    await page.goto(site + "/thanks");
+    await allowAnalytics(page);
+    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+    await page.goto(site + "/contact");
+    if (widget) await page.waitForFunction(() => window.verification);
+    await fillEnquiry(page);
+    await Promise.all([page.waitForURL(emailAction), submit(page).click()]);
+    assert.equal(emailPosts.length, 1);
+    const confirmation = emailPosts[0].get("_next");
+    assert.match(confirmation, /\/thanks#enquiry-confirmation=[a-f0-9-]{36}$/);
+
+    await page.getByRole("link", { name: "Finish spam check" }).click();
+    await page.waitForFunction(() => window.dataLayer?.some(entry => entry.event === "generate_lead"));
+    assert.equal(page.url(), site + "/thanks");
+    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view", "generate_lead"]);
+    await page.reload();
+    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+    await page.goto(site + "/about");
+    await page.goto(confirmation);
+    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("preview and private routes never load the analytics integration", async t => {
+  const { page, tagRequests } = await fixture(t, { analytics: true });
+  await page.goto(preview);
+  assert.equal(await page.getByRole("button", { name: "Analytics settings" }).count(), 0);
+  await page.goto(site);
+  await allowAnalytics(page);
+  await page.waitForFunction(() => document.cookie.includes("_ga_TEST="));
+  await page.goto(site + "/hq/");
+  assert.equal(await page.getByRole("button", { name: "Analytics settings" }).count(), 0);
+  assert.deepEqual(await analyticsEvents(page), []);
+  assert.equal(tagRequests.length, 1);
 });
