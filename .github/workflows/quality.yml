@@ -18,6 +18,7 @@ jobs:
           node --check assets/script.js
           node --check assets/config.js
           node --check assets/enquiry-sync.js
+          node --check assets/analytics.js
           node --check app/config.js
           node --check app/secure.js
           node --check app/sw.js

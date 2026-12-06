@@ -60,6 +60,7 @@
     button.disabled = false;
   }
   function startEmailHandoff() {
+    form.dispatchEvent(new Event("swaymark:email-handoff"));
     status.textContent = "Opening the email form. Complete any spam check to finish sending.";
     // A cancelled external navigation can leave this document open.
     retryTimer = setTimeout(() => {
