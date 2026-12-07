@@ -1,6 +1,6 @@
 # SWAYMARK | Website Development, SEO and Digital Marketing
 
-Professional, fast, accessible seven-page static business website for SWAYMARK.
+Static business website for SWAYMARK.
 
 ## Website
 - Primary public URL: https://swaymark.pages.dev/
@@ -14,7 +14,7 @@ Professional, fast, accessible seven-page static business website for SWAYMARK.
 - SEO: unique metadata, canonical URLs, JSON-LD, sitemap.xml, index/follow. The primary URL has a verified Search Console property and a submitted sitemap.
 
 ## Included pages
-Seven indexable pages: Home, Services, Selected Work, About, Contact, Privacy, Terms. One non-indexable form confirmation page: Thanks. Selected Work leads with the actual live SWAYMARK site, then distinguishes anonymised operating experience from uncommissioned illustrative design concepts.
+The marketing sitemap includes Home, Services, Web Design, SEO, Selected Work, About, Contact, Privacy and Terms. The enquiry confirmation and 404 pages stay outside the sitemap. Selected Work starts with the live SWAYMARK site and labels the illustrative design concepts separately.
 
 ## Work safely
 - Keep any client examples labelled honestly. Ask permission before displaying client work, logos, proprietary data or quantified results.
@@ -27,6 +27,8 @@ The [service guide](sales/swaymark-services.pdf) is ready to share with prospect
 
 The contact browser checks run from `tools/contact-flow` with `npm ci`, `npx playwright-core install --only-shell chromium` and `npm test`. They use local copies of the pages and simulate the external providers. To use an existing Chromium browser, set `CHROMIUM_PATH` to its executable.
 
+Run `python tools/seo_preview_check.py <cloudflare-preview-origin> --require-preview-noindex` to check HTTP status codes, redirect hops, metadata, sitemap, private routes and the enquiry destination on a Pages preview. The crawler uses GET only.
+
 From this directory run `python -m http.server 8000` then browse http://127.0.0.1:8000.
 For new domain hosting, update canonical references with `python tools/prepare_launch.py --url https://your-actual-domain.example/` after the new domain is working.
 
@@ -36,7 +38,7 @@ For new domain hosting, update canonical references with `python tools/prepare_l
 - Before paid client projects or incorporation, confirm appropriate business contact details, regulatory obligations, name clearance and a separate written service agreement.
 
 ## SEO submission
-In Google Search Console, open the verified URL-prefix property `https://swaymark.pages.dev/` to check processing for the submitted `sitemap.xml`. The sitemap lists the Cloudflare Pages clean URLs (`/services`, `/work`, `/about`, `/contact`, `/privacy`, `/terms`). The Pages root robots.txt advertises the sitemap. Keep the homepage verification tags in place for the owner accounts. Monitor indexing and canonical selection as Google recrawls links from the legacy GitHub Pages site.
+In Google Search Console, open the verified URL-prefix property `https://swaymark.pages.dev/` to check processing for the submitted `sitemap.xml`. The sitemap lists the clean Cloudflare Pages URLs. The Pages root robots.txt advertises the sitemap. Keep the homepage verification tags in place for the owner accounts. Monitor indexing and canonical selection as Google recrawls links from the legacy GitHub Pages site.
 
 ## Google Analytics and Tag Manager
 

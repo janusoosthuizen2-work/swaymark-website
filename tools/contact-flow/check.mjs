@@ -77,6 +77,20 @@ async function fillEnquiry(page) {
 }
 const submit = page => page.getByRole("button", { name: "Send enquiry" });
 
+test("dedicated service pages preselect the matching mobile enquiry", async t => {
+  const { page, emailPosts, hqPosts, errors } = await fixture(t, { width: 375 });
+  for (const [slug, service] of [["web-design", "website"], ["seo", "seo"]]) {
+    const destination = `/contact?service=${service}#project-enquiry`;
+    await page.goto(`${site}/services/${slug}`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator(`main a[href="${destination}"]`).first().click();
+    assert.equal(page.url(), site + destination);
+    assert.equal(await page.locator("#service option:checked").getAttribute("data-service"), service);
+    assert.equal(await page.locator("#project-enquiry").count(), 1);
+  }
+  assert.deepEqual([emailPosts, hqPosts, errors], [[], [], []]);
+});
+
 test("homepage quote and all service offers reach a valid, editable selection", async t => {
   const { page, errors } = await fixture(t, { width: 375 });
   await page.goto(site);

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from html import escape
 ROOT=Path(__file__).resolve().parent.parent
 OLD="https://swaymark.pages.dev/"
-PAGES=["index.html","services.html","work.html","about.html","contact.html","privacy.html","terms.html"]
+PAGES=["index.html","services.html","services/web-design.html","services/seo.html","work.html","about.html","contact.html","privacy.html","terms.html"]
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--url",required=True)
