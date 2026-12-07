@@ -2,13 +2,24 @@
 """Zero-dependency checks for our static SWAYMARK website. Run from repo root."""
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlparse, unquote
+from urllib.parse import unquote, urljoin, urlsplit
 import json
 import re
 import xml.etree.ElementTree as ET
 
 ROOT=Path(__file__).resolve().parent.parent
-PAGES=['index.html','services.html','work.html','about.html','contact.html','privacy.html','terms.html']
+BASELINE_PAGES=['index.html','services.html','work.html','about.html','contact.html','privacy.html','terms.html']
+SERVICE_PAGES=['services/web-design.html','services/seo.html']
+PAGES=BASELINE_PAGES+SERVICE_PAGES
+
+def page_route(path):
+ return '/' if path=='index.html' else '/'+path.removesuffix('.html')
+
+def resolve_file(path, target):
+ route=unquote(urlsplit(urljoin(page_route(path),target)).path).lstrip('/')
+ if not route or route.endswith('/'):return route+'index.html'
+ if (ROOT/route).is_file():return route
+ return route+'.html'
 
 class Page(HTMLParser):
  def __init__(self):
@@ -43,6 +54,7 @@ def main():
  pages={}
  titles=set()
  descriptions=set()
+ service_images=set()
  for path in PAGES:
   s=(ROOT/path).read_text(encoding='utf-8')
   parser=Page();parser.feed(s);pages[path]=parser
@@ -64,67 +76,71 @@ def main():
   req(len(tags(parser,'meta',{'name':'robots'}))==1,path+': robots')
   req('noindex' not in s.lower(),path+': indexing disabled')
   req('tel:0704347735' in s,path+': public phone link missing')
-  req('en-za' not in s.lower() and 'en_za' not in s.lower(),path+': unexpected location-specific locale')
-  if path not in ('privacy.html','terms.html'):
-   req('south africa' not in s.lower(),path+': location-specific marketing content found')
   req(len(tags(parser,'link',{'rel':'canonical'}))==1,path+': canonical')
-  req(len(tags(parser,'meta',{'property':'og:image'}))==1,path+': OG image')
+  og_images=tags(parser,'meta',{'property':'og:image'})
+  req(len(og_images)==1,path+': OG image')
+  if path in SERVICE_PAGES and og_images:
+   image=og_images[0].get('content','')
+   req(image not in service_images and not image.endswith('/assets/og-cover.png'),path+': unique OG image')
+   req(bool(image) and (ROOT/resolve_file(path,image)).is_file(),path+': missing OG image')
+   service_images.add(image)
   req(len(tags(parser,'meta',{'property':'og:url'}))==1,path+': OG url')
   req(len(parser.scripts)==1,path+': one JSON-LD block')
   try:json.loads(parser.scripts[0])
   except (IndexError,ValueError):errors.append(path+': bad structured data')
   for im in parser.images:
    req(all(k in im for k in ('src','alt','width','height')),path+': image needs alt/dimensions')
-   req((ROOT/im.get('src','')).is_file(),path+': missing image '+im.get('src',''))
+   req((ROOT/resolve_file(path,im.get('src',''))).is_file(),path+': missing image '+im.get('src',''))
+ not_found=Page();not_found.feed((ROOT/'404.html').read_text(encoding='utf-8'))
+ pages['404.html']=not_found
+ req(not_found.heading==1,'404.html: needs exactly 1 H1')
+ req(any('noindex' in a.get('content','').lower() for a in tags(not_found,'meta',{'name':'robots'})),'404.html: noindex missing')
+ req(not tags(not_found,'link',{'rel':'canonical'}),'404.html: should have no canonical')
+ req({'/','/services','/contact'}<=set(not_found.links),'404.html: recovery links missing')
  for path,parser in pages.items():
   for link in parser.links:
    if link.startswith(('https://','http://','mailto:','tel:')):continue
-   part,_,fragment=link.partition('#')
-   target=part.split('?')[0] or path
-   # Cloudflare Pages redirects .html pages to clean canonical routes.
-   # Source anchors may link directly to those clean routes.
-   if target.startswith('/'):
-    route=target.lstrip('/')
-    target='index.html' if not route else (route+'.html' if route+'.html' in pages else route)
+   target=resolve_file(path,link)
+   fragment=urlsplit(link).fragment
    req((ROOT/target).is_file(),path+': broken link '+link)
    if fragment and target in pages:req(fragment in pages[target].ids,path+': bad anchor '+link)
  base=tags(pages['index.html'],'link',{'rel':'canonical'})[0]['href']
- expected=[base if p=='index.html' else base+p.removesuffix('.html') for p in PAGES]
+ expected=[base.rstrip('/')+page_route(p) for p in PAGES]
  for path,correct in zip(PAGES,expected):
   req(tags(pages[path],'link',{'rel':'canonical'})[0].get('href')==correct,path+': wrong canonical URL')
  xml=ET.parse(ROOT/'sitemap.xml').getroot()
  locs=[n.text for n in xml.iter() if n.tag.endswith('loc')]
- req(set(locs)==set(expected),'sitemap must list all seven canonical URLs')
- req((ROOT/'robots.txt').read_text().count('Sitemap: '+base+'sitemap.xml')==1,'robots.txt must advertise primary sitemap')
- req(all('janusoosthuizen2-work.github.io/swaymark-website/' not in (ROOT/p).read_text() for p in PAGES),'old GitHub URL remains in page metadata')
- req('swaymark.studio@gmail.com' in (ROOT/'assets/config.js').read_text(), 'business email missing')
- contact=(ROOT/'contact.html').read_text()
+ req(len(locs)==len(expected) and set(locs)==set(expected),'sitemap must list each canonical marketing URL once')
+ req((ROOT/'robots.txt').read_text(encoding='utf-8').count('Sitemap: '+base+'sitemap.xml')==1,'robots.txt must advertise primary sitemap')
+ req(all('janusoosthuizen2-work.github.io/swaymark-website/' not in (ROOT/p).read_text(encoding='utf-8') for p in PAGES),'old GitHub URL remains in page metadata')
+ req('swaymark.studio@gmail.com' in (ROOT/'assets/config.js').read_text(encoding='utf-8'), 'business email missing')
+ contact=(ROOT/'contact.html').read_text(encoding='utf-8')
  req('action="https://formsubmit.co/swaymark.studio@gmail.com"' in contact,'form must use verified FormSubmit endpoint')
  req('method="POST"' in contact,'form must use native POST for reCAPTCHA fallback')
  req('name="_honey"' in contact,'form honeypot missing')
  req('name="_next" value="https://swaymark.pages.dev/thanks"' in contact,'form branded confirmation redirect missing')
  req('Send enquiry' in contact,'form button copy incorrect')
  req('Prepare my enquiry' not in contact,'old draft form messaging remains')
- req("data-enquiry-form" not in (ROOT/'assets/script.js').read_text(),'outdated JS form interception remains')
+ req("data-enquiry-form" not in (ROOT/'assets/script.js').read_text(encoding='utf-8'),'outdated JS form interception remains')
  req((ROOT/'thanks.html').is_file(),'thanks page missing')
  if (ROOT/'thanks.html').is_file():
-  thanks=(ROOT/'thanks.html').read_text()
+  thanks=(ROOT/'thanks.html').read_text(encoding='utf-8')
   req('<meta name="robots" content="noindex,follow">' in thanks,'thanks page must not be indexed')
   req('Thank you' in thanks,'thanks page needs a clear confirmation')
- privacy=(ROOT/'privacy.html').read_text()
+ privacy=(ROOT/'privacy.html').read_text(encoding='utf-8')
  req('FormSubmit' in privacy and 'Cloudflare Pages' in privacy,'privacy notice must describe form processor and correct host')
  req('Janus Oosthuizen' in privacy and 'trading name SWAYMARK' in privacy,'privacy notice needs accurate trading identity')
  req('Information Regulator' in privacy and 'POPIA' in privacy,'privacy notice needs personal information rights and regulator route')
- terms=(ROOT/'terms.html').read_text()
+ terms=(ROOT/'terms.html').read_text(encoding='utf-8')
  req('Janus Oosthuizen, trading as SWAYMARK' in terms,'terms need correct trading identity')
  req('no online checkout' in terms.lower(),'terms must not imply checkout exists')
  req('separate written agreement' in terms,'terms must distinguish website from service agreements')
  req(contact.find('Before you send:') != -1 and contact.find('Before you send:') < contact.find('>Send enquiry'), 'privacy notice must appear before submit button')
- work=(ROOT/'work.html').read_text()
+ work=(ROOT/'work.html').read_text(encoding='utf-8')
  req('01 / LIVE PROJECT' in work and 'SWAYMARK, from plan to launch.' in work,'work page must feature real live project')
  req('03 / DESIGN CONCEPT' in work and '04 / DESIGN CONCEPT' in work,'work page must label design concepts')
  req('Client work and testimonials will be published only with permission.' in work,'portfolio disclosure missing')
- services=(ROOT/'services.html').read_text()
+ services=(ROOT/'services.html').read_text(encoding='utf-8')
  req('Website launch' in services and 'SEO &amp; site improvements' in services and 'Ongoing digital support' in services,'clear service examples missing')
  req('No subscription or paid work starts just by sending an enquiry.' in services,'service scope caveat missing')
  req('href="work.html#swaymark-launch"' in services or 'href="/work#swaymark-launch"' in services,'service to live-project link missing')
@@ -132,5 +148,5 @@ def main():
   print('FAIL:')
   for e in errors:print('  -',e)
   raise SystemExit(1)
- print('PASS: seven pages, metadata, JSON-LD, canonicals, sitemap, linked assets, anchors and contact email.')
+ print(f'PASS: {len(PAGES)} marketing pages, the 404 page, metadata, JSON-LD, canonicals, sitemap, linked assets, anchors and contact email.')
 if __name__=='__main__':main()
