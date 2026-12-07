@@ -5,7 +5,6 @@ import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 
 const site = "https://swaymark.pages.dev";
-const emailAction = "https://formsubmit.co/swaymark.studio@gmail.com";
 const hqAction = "https://glopetsbjaoxutjghgdo.supabase.co/functions/v1/swaymark-public-enquiry";
 const challenge = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const testGtm = "https://www.googletagmanager.com/gtm.js?id=GTM-SWAYTEST";
@@ -15,44 +14,66 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { widget = true, hq = "saved", javascript = true, width = 1280, analytics = false } = {}) {
+async function fixture(t, { widget = true, replies = ["saved"], javascript = true, width = 1280, analytics = false } = {}) {
   const context = await browser.newContext({ javaScriptEnabled: javascript, reducedMotion: "reduce", serviceWorkers: "block", viewport: { width, height: 850 } });
-  t.after(() => context.close());
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
-  const emailPosts = [], hqPosts = [], tagRequests = [], errors = [];
+  const hqPosts = [], tagRequests = [], errors = [], unexpected = [];
   let release;
   const gate = new Promise(resolve => { release = resolve; });
+  t.after(async () => { release(); await context.close(); assert.deepEqual(unexpected, []); });
   page.on("pageerror", error => errors.push(error.message));
-  // Intercept every request, including native POST navigations. No test contacts a live provider.
+  // Intercept every request, including any native form submission or third-party navigation.
   await context.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
-    if (req.url() === emailAction) {
-      assert.equal(req.method(), "POST");
-      const form = new URLSearchParams(req.postData());
-      emailPosts.push(form);
-      const next = form.get("_next");
-      assert.match(next, /^https:\/\/swaymark\.pages\.dev\/thanks(?:#enquiry-confirmation=[a-f0-9-]{36})?$/);
-      return route.fulfill({ contentType: "text/html", body: `<title>Email provider</title><a href="${next}">Finish spam check</a>` });
-    }
     if (req.url() === hqAction) {
-      hqPosts.push(req.postDataJSON());
-      if (hq === "pending") await gate;
-      if (hq === "offline") return route.abort("failed");
-      return route.fulfill({ status: hq === "reject" ? 503 : 201, json: { synced: hq !== "reject" } });
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type" };
+      if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      if (req.method() !== "POST" || req.headers()["content-type"] !== "application/json") {
+        unexpected.push(`${req.method()} ${req.url()} ${req.headers()["content-type"]}`);
+        return route.abort();
+      }
+      const body = req.postDataJSON();
+      const mode = replies[hqPosts.length] ?? "saved";
+      hqPosts.push(body);
+      if (mode === "offline") return route.abort("failed");
+      if (mode === "pending" || mode === "pending save") await gate;
+      if (mode === "pending") return route.abort("failed").catch(() => {});
+      const confirmed = { ok: true, synced: true, submissionId: body.submissionId };
+      const outcomes = {
+        saved: { status: 201, json: confirmed },
+        "pending save": { status: 201, json: confirmed },
+        replay: { status: 200, json: confirmed },
+        rejected: { status: 503, json: { ok: false, error: "Unavailable" } },
+        conflict: { status: 409, json: { ok: false, error: "Different details" } },
+        honeypot: { status: 200, json: { ok: true } },
+        "missing ID": { status: 200, json: { ok: true, synced: true } },
+        "wrong ID": { status: 201, json: { ...confirmed, submissionId: "17f0eae6-554a-4d67-981c-915495cf4208" } },
+        "wrong status": { status: 202, json: confirmed },
+        malformed: { status: 200, contentType: "application/json", body: "<h1>Unexpected response</h1>" }
+      };
+      return route.fulfill({ ...outcomes[mode], headers });
     }
     if (req.url() === challenge) {
       if (!widget) return route.abort("failed");
       return route.fulfill({ contentType: "application/javascript", body:
-        'window.turnstile = {render(el, options) { window.verification = options; options.callback("test-token"); return "widget"; }, reset() {} };'
+        `let verifiedAttempts = 0;
+         function verify() { window.verification.callback("test-token-" + ++verifiedAttempts); }
+         window.turnstile = {
+           render(el, options) { window.verification = options; verify(); return "widget"; },
+           reset() { if (!window.deferVerification) verify(); }
+         };`
       });
     }
     if (req.url() === testGtm && analytics) {
       tagRequests.push(req.url());
       return route.fulfill({ contentType: "application/javascript", body: 'document.cookie = "_ga_TEST=sample; Path=/; Secure";' });
     }
-    if (url.origin !== site && url.origin !== preview) throw Error("Unexpected network request: " + url);
+    if (req.method() !== "GET" || (url.origin !== site && url.origin !== preview)) {
+      unexpected.push(`${req.method()} ${req.url()}`);
+      return route.abort();
+    }
     if (url.pathname === "/assets/config.js") {
       const body = await readFile(new URL("assets/config.js", root), "utf8");
       const ids = analytics ? { containerId: "GTM-SWAYTEST", measurementId: "G-SWAYTEST" } : { containerId: "", measurementId: "" };
@@ -64,7 +85,7 @@ async function fixture(t, { widget = true, hq = "saved", javascript = true, widt
     if (!path.includes(".")) path += ".html";
     return route.fulfill({ path: fileURLToPath(new URL(path, root)) });
   });
-  return { page, emailPosts, hqPosts, tagRequests, release, errors };
+  return { page, hqPosts, tagRequests, release, errors };
 }
 
 async function fillEnquiry(page) {
@@ -76,9 +97,14 @@ async function fillEnquiry(page) {
   await page.getByRole("checkbox").check();
 }
 const submit = page => page.getByRole("button", { name: "Send enquiry" });
+const form = page => page.locator("[data-enquiry-form]");
+const status = page => page.locator("[data-enquiry-status]");
+const receiptHeading = (page, state) => page.locator(`h1 [data-enquiry-${state}]`);
+const waitForFormReady = page => page.waitForFunction(() => !document.querySelector("[data-enquiry-form] button[type=submit]").disabled);
+const confirm = page => Promise.all([page.waitForURL(site + "/thanks"), submit(page).click()]);
 
 test("dedicated service pages preselect the matching mobile enquiry", async t => {
-  const { page, emailPosts, hqPosts, errors } = await fixture(t, { width: 375 });
+  const { page, hqPosts, errors } = await fixture(t, { width: 375 });
   for (const [slug, service] of [["web-design", "website"], ["seo", "seo"]]) {
     const destination = `/contact?service=${service}#project-enquiry`;
     await page.goto(`${site}/services/${slug}`);
@@ -88,7 +114,7 @@ test("dedicated service pages preselect the matching mobile enquiry", async t =>
     assert.equal(await page.locator("#service option:checked").getAttribute("data-service"), service);
     assert.equal(await page.locator("#project-enquiry").count(), 1);
   }
-  assert.deepEqual([emailPosts, hqPosts, errors], [[], [], []]);
+  assert.deepEqual([hqPosts, errors], [[], []]);
 });
 
 test("homepage quote and all service offers reach a valid, editable selection", async t => {
@@ -115,56 +141,114 @@ test("homepage quote and all service offers reach a valid, editable selection", 
   assert.deepEqual(errors, []);
 });
 
-for (const hq of ["saved", "reject", "offline", "pending"]) {
-  test("one email handoff when HQ is " + hq, async t => {
-    const { page, emailPosts, hqPosts, release, errors } = await fixture(t, { hq });
+test("validation and repeated clicks allow a single HQ request and wait for its receipt", async t => {
+  const { page, hqPosts, release, errors } = await fixture(t, { replies: ["pending save"] });
+  await page.goto(site + "/contact");
+  await page.waitForFunction(() => window.verification);
+  await submit(page).click();
+  assert.equal(hqPosts.length, 0);
+  await fillEnquiry(page);
+  const request = page.waitForRequest(hqAction);
+  await form(page).evaluate(node => { node.requestSubmit(); node.requestSubmit(); });
+  await request;
+  assert.equal(page.url(), site + "/contact");
+  assert.equal(await submit(page).isDisabled(), true);
+  assert.equal(hqPosts.length, 1);
+  const [post] = hqPosts;
+  assert.match(post.submissionId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.deepEqual(post, {
+    submissionId: post.submissionId, name: "Test Customer", email: "test@example.invalid", business: "Test Studio",
+    service: "New website", timeframe: "", message: "Please scope a mobile-friendly service page.",
+    honey: "", consent: true, turnstileToken: "test-token-1"
+  });
+  const navigation = page.waitForURL(site + "/thanks");
+  release();
+  await navigation;
+  assert.equal(await receiptHeading(page, "received").isVisible(), true);
+  assert.deepEqual(errors, []);
+});
+
+for (const mode of ["rejected", "offline", "conflict", "honeypot", "missing ID", "wrong ID", "wrong status", "malformed"]) {
+  test(`HQ ${mode} leaves the enquiry on the form without counting a lead`, async t => {
+    const { page, hqPosts, errors } = await fixture(t, { replies: [mode], analytics: true });
     await page.goto(site + "/contact");
+    await allowAnalytics(page);
     await page.waitForFunction(() => window.verification);
     await fillEnquiry(page);
-    if (hq === "pending") await page.clock.install();
-    const request = page.waitForRequest(hqAction);
-    const navigation = page.waitForURL(emailAction);
-    // The second requestSubmit simulates a repeated submit during the first attempt.
-    await page.evaluate(() => { const f = document.querySelector("form"); f.requestSubmit(); f.requestSubmit(); });
-    await request;
-    if (hq === "pending") {
-      assert.equal(await submit(page).isDisabled(), true);
-      assert.equal(await page.getByLabel("Your email").isDisabled(), true);
-      await page.clock.fastForward(9100);
-    }
-    try { await navigation; } finally { release(); }
+    if (mode === "honeypot") await form(page).evaluate(node => { node.elements.namedItem("_honey").value = "filled"; });
+    await Promise.all([page.waitForRequest(hqAction), submit(page).click()]);
+    await waitForFormReady(page);
+    assert.equal(page.url(), site + "/contact");
     assert.equal(hqPosts.length, 1);
-    assert.equal(hqPosts[0].consent, true);
-    assert.equal(hqPosts[0].turnstileToken, "test-token");
-    assert.equal(emailPosts.length, 1);
-    for (const field of ["name", "email", "business", "service", "timeframe", "message"]) {
-      assert.equal(emailPosts[0].get(field), hqPosts[0][field]);
-    }
-    assert.equal(emailPosts[0].get("_next"), site + "/thanks");
+    assert.match(await status(page).textContent(), mode === "conflict" ? /different details/i : /couldn.t confirm/i);
+    assert.equal(await page.getByLabel("Tell me about your project").inputValue(), "Please scope a mobile-friendly service page.");
+    assert.equal(await page.getByLabel("Your email").inputValue(), "test@example.invalid");
+    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+    await page.goto(site + "/thanks");
+    assert.equal(await receiptHeading(page, "unconfirmed").isVisible(), true);
+    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
     assert.deepEqual(errors, []);
   });
 }
 
-for (const mode of ["without JavaScript", "with the widget blocked", "with an expired check"]) {
-  test("native email and validation " + mode, async t => {
-    const { page, hqPosts, emailPosts } = await fixture(t, {
-      javascript: mode !== "without JavaScript", widget: mode !== "with the widget blocked"
-    });
+test("a lost response keeps fields and the same UUID, and a replay needs a new security check", async t => {
+  const { page, hqPosts, release, errors } = await fixture(t, { replies: ["pending", "replay"], analytics: true });
+  await page.goto(site + "/contact");
+  await allowAnalytics(page);
+  await page.waitForFunction(() => window.verification);
+  await fillEnquiry(page);
+  await page.clock.install();
+  await Promise.all([page.waitForRequest(hqAction), submit(page).click()]);
+  assert.equal(await submit(page).isDisabled(), true);
+  await page.clock.fastForward(9100);
+  await waitForFormReady(page);
+  release();
+  assert.equal(page.url(), site + "/contact");
+  assert.equal(await page.getByLabel("Your email").inputValue(), "test@example.invalid");
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+  await confirm(page);
+  assert.equal(hqPosts.length, 2);
+  assert.deepEqual(hqPosts[1], { ...hqPosts[0], turnstileToken: "test-token-2" });
+  assert.equal(await receiptHeading(page, "received").isVisible(), true);
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view", "generate_lead"]);
+  await page.reload();
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+  assert.deepEqual(errors, []);
+});
+
+test("without JavaScript the native form is hidden and direct contact remains available", async t => {
+  const { page, hqPosts, errors } = await fixture(t, { javascript: false });
+  await page.goto(site + "/contact");
+  assert.equal(await form(page).isVisible(), false);
+  const fallback = page.locator("[data-enquiry-fallback]");
+  assert.equal(await fallback.isVisible(), true);
+  assert.equal(await fallback.locator('a[href="mailto:swaymark.studio@gmail.com"]').isVisible(), true);
+  assert.equal(await fallback.locator('a[href="tel:0704347735"]').isVisible(), true);
+  assert.deepEqual([hqPosts, errors], [[], []]);
+});
+
+for (const widget of ["blocked", "expired"]) {
+  test(`the ${widget} security check prevents submission without a valid token`, async t => {
+    const { page, hqPosts, errors } = await fixture(t, { widget: widget !== "blocked" });
     await page.goto(site + "/contact");
+    await fillEnquiry(page);
+    if (widget === "expired") {
+      await page.waitForFunction(() => window.verification);
+      await page.evaluate(() => {
+        window.deferVerification = true;
+        window.verification["expired-callback"]();
+      });
+    }
     await submit(page).click();
     assert.equal(page.url(), site + "/contact");
-    await fillEnquiry(page);
-    if (mode === "with an expired check") await page.evaluate(() => window.verification["expired-callback"]());
-    await Promise.all([page.waitForURL(emailAction), submit(page).click()]);
-    assert.equal(hqPosts.length, 0);
-    assert.equal(emailPosts.length, 1);
-    assert.equal(emailPosts[0].get("service"), "New website");
-    assert.equal(emailPosts[0].get("privacy_ack"), "on");
+    assert.equal(await page.locator(".enquiry-alternative").getAttribute("open"), "");
+    assert.match(await status(page).textContent(), /security|verification|spam check/i);
+    assert.deepEqual([hqPosts, errors], [[], []]);
   });
 }
 
 test("direct email and manual copy retain the project when clipboard access fails", async t => {
-  const { page, emailPosts, hqPosts } = await fixture(t);
+  const { page, hqPosts } = await fixture(t);
   await page.goto(site + "/contact");
   await fillEnquiry(page);
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText() { throw Error("denied"); } } }));
@@ -174,12 +258,13 @@ test("direct email and manual copy retain the project when clipboard access fail
   assert.ok(copied.includes("Project: Please scope a mobile-friendly service page."));
   assert.ok(!copied.includes("token") && !copied.includes("privacy_ack"));
   assert.equal(await page.locator(".enquiry-alternative a").first().getAttribute("href"), "mailto:swaymark.studio@gmail.com");
-  assert.equal(emailPosts.length + hqPosts.length, 0);
+  assert.equal(hqPosts.length, 0);
 });
 
-test("leaving during HQ sync cancels the handoff and restores the form on return", async t => {
-  const { page, emailPosts, release } = await fixture(t, { hq: "pending" });
+test("leaving during HQ submission restores the form and lets the same attempt retry", async t => {
+  const { page, hqPosts, release } = await fixture(t, { replies: ["pending", "replay"] });
   await page.goto(site + "/contact");
+  await page.waitForFunction(() => window.verification);
   await fillEnquiry(page);
   const request = page.waitForRequest(hqAction);
   await page.evaluate(() => document.querySelector("form").requestSubmit());
@@ -191,9 +276,10 @@ test("leaving during HQ sync cancels the handoff and restores the form on return
   release();
   assert.equal(await submit(page).isEnabled(), true);
   assert.equal(await page.getByLabel("Your email").isEnabled(), true);
-  assert.equal(emailPosts.length, 0);
-  await Promise.all([page.waitForURL(emailAction), submit(page).click()]);
-  assert.equal(emailPosts.length, 1);
+  assert.equal(hqPosts.length, 1);
+  await confirm(page);
+  assert.equal(hqPosts.length, 2);
+  assert.equal(hqPosts[0].submissionId, hqPosts[1].submissionId);
 });
 
 const analyticsEvents = page => page.evaluate(() => (window.dataLayer || []).map(entry => entry.event).filter(Boolean));
@@ -315,32 +401,45 @@ for (const [path, campaign] of [
   });
 }
 
-for (const widget of [true, false]) {
-  test(`only the provider return records one lead when the HQ widget is ${widget ? "ready" : "blocked"}`, async t => {
-    const { page, emailPosts, errors } = await fixture(t, { analytics: true, widget });
-    await page.goto(site + "/thanks");
-    await allowAnalytics(page);
-    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
-    await page.goto(site + "/contact");
-    if (widget) await page.waitForFunction(() => window.verification);
-    await fillEnquiry(page);
-    await Promise.all([page.waitForURL(emailAction), submit(page).click()]);
-    assert.equal(emailPosts.length, 1);
-    const confirmation = emailPosts[0].get("_next");
-    assert.match(confirmation, /\/thanks#enquiry-confirmation=[a-f0-9-]{36}$/);
+test("only a confirmed HQ save records one consented lead", async t => {
+  const { page, hqPosts, errors } = await fixture(t, { analytics: true });
+  await page.goto(site + "/thanks");
+  await allowAnalytics(page);
+  assert.equal(await receiptHeading(page, "unconfirmed").isVisible(), true);
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+  await page.goto(site + "/contact");
+  await page.waitForFunction(() => window.verification);
+  await fillEnquiry(page);
+  await confirm(page);
+  assert.equal(hqPosts.length, 1);
+  assert.equal(await receiptHeading(page, "received").isVisible(), true);
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view", "generate_lead"]);
+  assert.deepEqual(await page.evaluate(() => window.dataLayer.find(entry => entry.event === "generate_lead")), { event: "generate_lead" });
+  await page.reload();
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+  await page.goto(site + "/about");
+  await page.goto(site + "/thanks");
+  assert.equal(await receiptHeading(page, "unconfirmed").isVisible(), true);
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+  assert.deepEqual(errors, []);
+});
 
-    await page.getByRole("link", { name: "Finish spam check" }).click();
-    await page.waitForFunction(() => window.dataLayer?.some(entry => entry.event === "generate_lead"));
-    assert.equal(page.url(), site + "/thanks");
-    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view", "generate_lead"]);
-    await page.reload();
-    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
-    await page.goto(site + "/about");
-    await page.goto(confirmation);
-    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
-    assert.deepEqual(errors, []);
-  });
-}
+test("a confirmed HQ save without analytics consent is never counted retroactively", async t => {
+  const { page, hqPosts, tagRequests, errors } = await fixture(t, { analytics: true });
+  await page.goto(site + "/contact");
+  await declineAnalytics(page);
+  await page.waitForFunction(() => window.verification);
+  await fillEnquiry(page);
+  await confirm(page);
+  assert.equal(hqPosts.length, 1);
+  assert.equal(await receiptHeading(page, "received").isVisible(), true);
+  assert.deepEqual(await analyticsEvents(page), []);
+  assert.equal(tagRequests.length, 0);
+  await page.getByRole("button", { name: "Analytics settings" }).click();
+  await allowAnalytics(page);
+  assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+  assert.deepEqual(errors, []);
+});
 
 test("preview and private routes never load the analytics integration", async t => {
   const { page, tagRequests } = await fixture(t, { analytics: true });

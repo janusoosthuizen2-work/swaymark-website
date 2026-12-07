@@ -17,43 +17,24 @@ The production table already supported all 14 types when checked on 2 December 2
 
 For a separate HQ deployment, point the HQ client in `hq/app.js` and its connection policy in `_headers` at the new project, using only its publishable key in the browser. Follow the [base app guide](../app/README.md) for owner access and Data API settings. Before enabling website enquiry syncing on that deployment, configure its browser endpoint, Edge Function target project, owner and allowed website origin.
 
-## Website enquiry status
+## Website enquiry delivery
 
-The deployed website enabled HQ mirroring in its public configuration. End-to-end delivery to HQ and the business inbox still needs verification.
+The contact page on swaymark.pages.dev uses Cloudflare Turnstile. After server-side verification, the Supabase Edge Function saves the enquiry to the private HQ workspace and returns a receipt. Response or connection loss can be retried with the same enquiry reference and a fresh security check. A matching retry returns the original receipt without saving another record or sending another notification.
 
-## How it works
-- Public website contact form remains a normal FormSubmit.co email form targeting `swaymark.studio@gmail.com`. FormSubmit needs one-time activation for that new recipient.
-- Once enabled, `assets/enquiry-sync.js` verifies visitors with Cloudflare Turnstile and posts the same enquiry to Supabase Edge Function `swaymark-public-enquiry`.
-- The function checks origin, content, form fields, required acknowledgement and the single-use Turnstile token server-side before writing a record as kind `enquiries` in `public.swaymark_items`.
-- It stores the message under `notes` so SWAYMARK HQ displays it, marks source `Website`, and sets status `New`.
-- Even if the app sync fails, the browser submits the original form through FormSubmit.co for email delivery. If the email provider fails, a successful HQ record can still exist; the two channels should be tested.
-- SWAYMARK HQ automatically checks for newly added enquiries roughly every 60 seconds while the workspace is visible and signed in.
+A new enquiry schedules a Gmail alert and any enabled HQ device alerts after the save. The Gmail alert goes to swaymark.studio@gmail.com and includes the enquiry reference and an HQ link. Customer contact details and the message stay in HQ. An email delivery problem leaves the enquiry saved. Check the function logs and the business inbox by reference before manually following up after an uncertain email result.
 
-## One-time activation — no service keys in GitHub
+## Configure the business Gmail sender
 
-1. In Cloudflare dashboard, select **Turnstile**. Create a **Managed** Turnstile widget for hostname `swaymark.pages.dev`, matching the production website where the form is served. Note its **site key** (public) and **secret key** (private). If the website domain changes, update the allowed origin and hostname in the Edge Function and retest.
-2. In the Supabase project **janus-personal-finance** (now used as SWAYMARK HQ backend), go to **Edge Functions > Secrets**. Add the secret named `SWAYMARK_TURNSTILE_SECRET` using the **private** Turnstile secret. The Edge Function reads Supabase's own server-side admin key automatically. NEVER commit either secret to GitHub or share it in chat.
-3. In GitHub, edit `assets/config.js`:
-   ```js
-   hqSync: { enabled: true, siteKey: 'PASTE_PUBLIC_CLOUDFLARE_SITE_KEY_HERE' }
-   ```
-   Only the public Turnstile site key goes into that file. Commit to `main` and verify the Pages deployment. The contact form already loads `assets/enquiry-sync.js` when configured.
-4. Visit the public contact page and complete one test enquiry with a safe test contact name/email (no genuine customer data yet). Verify the new Gmail recipient has accepted the FormSubmit activation email if prompted. Check:
-   - FormSubmit emails the message to `swaymark.studio@gmail.com`;
-   - the new enquiry appears in `https://swaymark.pages.dev/hq/` under Enquiries, source **Website**, status **New**, with the full message in Notes;
-   - the same lead appears when the HQ page is refreshed on another signed-in device;
-   - no duplicates, broken redirects, or browser console errors.
-5. Test the fallback: disable the integration temporarily by changing `enabled` back to `false` and confirm email still works; then restore `true` after successful testing. Re-check website Privacy Notice / POPIA requirements before real client use.
+1. Enable the Gmail API in the Google Cloud project owned by swaymark.studio@gmail.com. Use the Gmail send-only permission (`https://www.googleapis.com/auth/gmail.send`) and authorize offline access under that mailbox.
+2. Store the OAuth client ID, client secret and refresh token as `SWAYMARK_GMAIL_CLIENT_ID`, `SWAYMARK_GMAIL_CLIENT_SECRET` and `SWAYMARK_GMAIL_REFRESH_TOKEN` in the existing HQ Edge Function environment. Keep credentials out of Git and chat.
+3. Verify that the same production project and the existing `SWAYMARK_TURNSTILE_SECRET` are configured. Preserve the HQ owner's Supabase user ID when changing their sign-in email so the account keeps its existing enquiries, settings and access policies.
 
-## Security and troubleshooting
-- This endpoint intentionally uses `verify_jwt = false` to accept public forms but **requires** a Turnstile token checked with the private server-side secret; it fails closed without a configured secret. Do not bypass these checks.
-- The browser never receives Supabase service-role keys. The `swaymark_items` table continues to enforce owner-scoped RLS for signed-in users and denies anonymous direct table access.
-- No password or API key should be saved in Enquiries, Websites or the public form.
-- If no new enquiry arrives in HQ, inspect the browser network response from `/functions/v1/swaymark-public-enquiry`, the Supabase Edge Function logs and configured Turnstile hostname/action. Confirm `assets/config.js` is enabled and deployed.
-- FormSubmit.co requires re-activating the receiving address when changing it; check inbox/spam for activation.
-- The `functions/api/enquiry.js` Cloudflare Pages endpoint is an **older, unused** alternative and is not the active integration. Keep it disabled unless specifically reviewed and configured.
-- The public-facing privacy notice discloses FormSubmit, secure Supabase storage when activated, retention and international processing.
-- Real customer data requires review of POPIA-compliant data processing, retention, backups and access controls.
+## Verify before publishing
+
+- Use a private preview session to exercise the staged contact page and assets. The real Turnstile and analytics configurations are bound to the current website origin, so use the staged assets only in the test browser at that origin for the real integration check.
+- Send one labelled test with analytics consent. Match the one New website enquiry in HQ to the one reference in the notification received by the business inbox. Check the matching test device for one `generate_lead` in GA4, then refresh the thank-you page and check that the count stays at one.
+- Publish the public form only after all three results are verified. The Edge Function supports older browser code during rollout. Existing requests without a submission reference keep the legacy mirror response and device-alert behavior.
+- Visitors can email or call directly when the form or security check is unavailable. The Pages `/api/enquiry` function is an unused alternative. The active intake is `swaymark-public-enquiry`.
 
 ## Sources
 - Supabase Edge Function: `supabase/functions/swaymark-public-enquiry/index.ts`
