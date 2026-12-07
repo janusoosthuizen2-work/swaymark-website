@@ -288,6 +288,33 @@ test("campaign analytics keeps only a complete approved source, medium and campa
   assert.deepEqual(errors, []);
 });
 
+for (const [path, campaign] of [
+  ["/services/web-design", "utm_source=linkedin&utm_medium=social&utm_campaign=website_launch"],
+  ["/services/seo", "utm_source=outreach&utm_medium=email&utm_campaign=seo_improvements"]
+]) {
+  test(`${path} sends one tagged page view after consent`, async t => {
+    const { page, tagRequests, errors } = await fixture(t, { analytics: true });
+    const landingUrl = `${site}${path}?${campaign}`;
+    await page.goto(`${landingUrl}&utm_content=excluded#gated-note`);
+    assert.deepEqual(await analyticsEvents(page), []);
+    assert.equal(tagRequests.length, 0);
+
+    await declineAnalytics(page);
+    await page.reload();
+    assert.deepEqual(await analyticsEvents(page), []);
+    assert.equal(tagRequests.length, 0);
+
+    await page.getByRole("button", { name: "Analytics settings" }).click();
+    await allowAnalytics(page);
+    await page.waitForFunction(() => document.cookie.includes("_ga_TEST="));
+    assert.equal(tagRequests.length, 1);
+    assert.deepEqual(await analyticsEvents(page), ["gtm.js", "page_view"]);
+    const pageLocation = await page.evaluate(() => window.dataLayer.find(value => value.sw_page_location).sw_page_location);
+    assert.equal(pageLocation, landingUrl);
+    assert.deepEqual(errors, []);
+  });
+}
+
 for (const widget of [true, false]) {
   test(`only the provider return records one lead when the HQ widget is ${widget ? "ready" : "blocked"}`, async t => {
     const { page, emailPosts, errors } = await fixture(t, { analytics: true, widget });
