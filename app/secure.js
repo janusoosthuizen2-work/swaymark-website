@@ -301,7 +301,11 @@ function formPayload(type){
 }
 async function storeRecord(method,type,id,payload){
  if(method==="POST")return api("POST","?select=id,kind,payload",[{kind:type,payload}]);
- if(method==="PATCH")return api("PATCH","?id=eq."+encodeURIComponent(id),{payload,updated_at:new Date().toISOString()});
+ if(method==="PATCH"){
+   const fingerprint=type==="enquiries" ? db.enquiries.find(record=>record.id===id)?.websiteIntakeFingerprint : undefined;
+   if(typeof fingerprint==="string")payload={...payload,websiteIntakeFingerprint:fingerprint};
+   return api("PATCH","?id=eq."+encodeURIComponent(id),{payload,updated_at:new Date().toISOString()});
+ }
  if(method==="DELETE")return api("DELETE","?id=eq."+encodeURIComponent(id));
 }
 async function saveRecord(event){

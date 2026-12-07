@@ -224,15 +224,16 @@ def main():
 
     contact = pages["/contact"]
     enquiry = [form for form in tags(contact, "form", None) if "data-enquiry-form" in form]
-    check(len(enquiry) == 1 and enquiry[0].get("action") == "https://formsubmit.co/swaymark.studio@gmail.com" and enquiry[0].get("method", "").upper() == "POST", "/contact", "native delivery form changed")
-    check(values(contact, "input", {"name": "_next"}, "value") == [CANONICAL_ORIGIN + "/thanks"], "/contact", "form confirmation target changed")
+    check(len(enquiry) == 1 and "hidden" in enquiry[0] and not enquiry[0].get("action"), "/contact", "expected a JavaScript-only HQ form without a native delivery action")
+    check("formsubmit.co" not in fetch("/contact").text.lower() and not tags(contact, "input", {"name": "_next"}), "/contact", "obsolete form handoff present")
+    check("mailto:swaymark.studio@gmail.com" in contact.links and any("data-enquiry-fallback" in attrs for _, attrs in contact.tags), "/contact", "direct contact fallback missing")
     check("project-enquiry" in contact.ids, "/contact", "form destination anchor missing")
     for service in SERVICE_ENQUIRIES.values():
         path = f"/contact?service={service}"
         response = fetch(path)
         check(response.status == 200 and bool(tags(CrawlPage(response.text), "option", {"data-service": service})), path, "query-prefill option missing")
     thanks = fetch("/thanks")
-    check(thanks.status == 200 and noindex(CrawlPage(thanks.text)) and "Thank you" in thanks.text, "/thanks", "confirmation route changed")
+    check(thanks.status == 200 and noindex(CrawlPage(thanks.text)) and "data-enquiry-unconfirmed" in thanks.text and "data-enquiry-received" in thanks.text, "/thanks", "expected noindex confirmation with a neutral direct-visit state")
     api = fetch("/api/enquiry")
     print(f"GET /api/enquiry  {api.status}")
     check(api.status == 405 and "application/json" in api.headers.get("content-type", ""), "/api/enquiry", "GET should be rejected by the enquiry endpoint")

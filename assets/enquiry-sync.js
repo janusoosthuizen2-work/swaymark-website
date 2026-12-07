@@ -1,14 +1,44 @@
-// Enhance the native FormSubmit form. The email route also works without JavaScript.
+// Send enquiries directly to SWAYMARK HQ. Direct email and phone are available without JavaScript.
 (() => {
   "use strict";
+
+  const receiptKey = "swaymark-enquiry-receipt";
+  const confirmation = document.querySelector("[data-enquiry-receipt]");
+  if (confirmation) {
+    let receipt;
+    try {
+      const stored = sessionStorage.getItem(receiptKey);
+      sessionStorage.removeItem(receiptKey);
+      const candidate = JSON.parse(stored);
+      const age = Date.now() - candidate?.savedAt;
+      if (age >= 0 && age <= 120000) receipt = candidate;
+    } catch {}
+    if (!receipt && history.state?.swaymarkEnquiryReceived !== true) return;
+
+    confirmation.querySelectorAll("[data-enquiry-received]").forEach(element => { element.hidden = false; });
+    confirmation.querySelectorAll("[data-enquiry-unconfirmed]").forEach(element => { element.hidden = true; });
+    if (receipt) {
+      try { history.replaceState({ ...history.state, swaymarkEnquiryReceived: true }, ""); } catch {}
+      if (receipt.analyticsAllowed === true) confirmation.setAttribute("data-enquiry-lead", "");
+    }
+    return;
+  }
+
   const form = document.querySelector("[data-enquiry-form]");
-  if (!form) return;
+  const sync = window.SWAYMARK_CONFIG?.hqSync;
+  if (!form || sync?.enabled !== true || !/^[a-zA-Z0-9_-]{12,150}$/.test(sync.siteKey ?? "") ||
+      typeof crypto.randomUUID !== "function") return;
 
   const fields = form.elements;
-  const serviceKey = new URLSearchParams(window.location.search).get("service");
-  const option = Array.from(fields.service.options).find(item => item.dataset.service === serviceKey);
-  if (option && !fields.service.value) option.selected = true;
+  const serviceKey = new URLSearchParams(location.search).get("service");
+  const serviceOption = Array.from(fields.service.options).find(item => item.dataset.service === serviceKey);
+  function preselectService() {
+    if (serviceOption && !fields.service.value) serviceOption.selected = true;
+  }
+  preselectService();
 
+  const fallback = document.querySelector("[data-enquiry-fallback]");
+  const alternative = form.querySelector(".enquiry-alternative");
   const copyButton = form.querySelector("[data-copy-enquiry]");
   const copyText = form.querySelector("[data-copy-text]");
   const copyStatus = form.querySelector("[data-copy-status]");
@@ -39,126 +69,171 @@
   });
 
   const button = form.querySelector('button[type="submit"]');
-  const status = document.createElement("p");
-  status.className = "sw-sync-status";
-  status.setAttribute("role", "status");
-  button.before(status);
+  const status = form.querySelector("[data-enquiry-status]");
+  const widget = document.createElement("div");
+  widget.className = "sw-sync-captcha";
+  widget.setAttribute("aria-label", "Security verification");
+  status.before(widget);
 
-  let busy = false;
+  const submissionKey = "swaymark-enquiry-submission-id";
+  const enquiryUrl = "https://glopetsbjaoxutjghgdo.supabase.co/functions/v1/swaymark-public-enquiry";
+  const retryMessage = "I couldn’t confirm that your enquiry was received. Your details are still here. Complete the security check and try again, or email or call Janus below.";
+  let submissionId;
   let token = "";
   let widgetId;
   let pending = null;
-  let retryTimer;
+  let saved = false;
   let lockedFields = [];
-  function restoreFields() {
-    lockedFields.forEach(field => { field.disabled = false; });
-    lockedFields = [];
-  }
-  function unlock() {
-    clearTimeout(retryTimer);
-    busy = false;
-    button.disabled = false;
-  }
-  function startEmailHandoff() {
-    form.dispatchEvent(new Event("swaymark:email-handoff"));
-    status.textContent = "Opening the email form. Complete any spam check to finish sending.";
-    // A cancelled external navigation can leave this document open.
-    retryTimer = setTimeout(() => {
-      unlock();
-      status.textContent = "Still here? Try again or use the direct email option below.";
-    }, 15000);
+
+  function getSubmissionId() {
+    if (submissionId) return submissionId;
+    // Keep the ID across uncertain retries and refreshes without storing any enquiry fields.
+    try { submissionId = sessionStorage.getItem(submissionKey); } catch {}
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(submissionId ?? "")) return submissionId;
+    submissionId = crypto.randomUUID();
+    try { sessionStorage.setItem(submissionKey, submissionId); } catch {}
+    return submissionId;
   }
 
-  const sync = window.SWAYMARK_CONFIG?.hqSync;
-  if (sync?.enabled === true && typeof sync.siteKey === "string" && /^[a-zA-Z0-9_-]{12,150}$/.test(sync.siteKey)) {
-    const widget = document.createElement("div");
-    widget.className = "sw-sync-captcha";
-    widget.setAttribute("aria-label", "Security verification");
-    status.before(widget);
-    const script = document.createElement("script");
-    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-    script.async = true;
-    function useEmail() {
-      token = "";
-      if (!busy) status.textContent = "You can still send your enquiry through the email form.";
+  function showFailure(message) {
+    status.textContent = message;
+    alternative.open = true;
+  }
+
+  function verificationUnavailable() {
+    token = "";
+    if (!pending && !saved) showFailure("The security check is unavailable. You can email or call Janus below.");
+  }
+
+  function resetVerification() {
+    token = "";
+    if (widgetId !== undefined) {
+      try { window.turnstile.reset(widgetId); } catch { verificationUnavailable(); }
     }
-    script.addEventListener("error", useEmail);
-    script.addEventListener("load", () => {
-      try {
-        widgetId = window.turnstile.render(widget, {
-          sitekey: sync.siteKey,
-          action: "swaymark_contact",
-          size: window.matchMedia("(max-width: 480px)").matches ? "compact" : "normal",
-          "response-field": false,
-          callback: value => { token = value; },
-          "expired-callback": useEmail,
-          "error-callback": useEmail,
-          "timeout-callback": useEmail
-        });
-      } catch {
-        useEmail();
-      }
-    });
-    document.head.append(script);
+  }
+
+  function unlockFields() {
+    lockedFields.forEach(field => { field.disabled = false; });
+    lockedFields = [];
+    button.disabled = false;
+  }
+
+  function showConfirmation() {
+    saved = true;
+    button.disabled = true;
+    form.reset();
+    preselectService();
+    copyText.hidden = true;
+    copyStatus.textContent = "";
+    status.textContent = "Your enquiry has been received. I’ll reply by email.";
+    submissionId = null;
+    try { sessionStorage.removeItem(submissionKey); } catch {}
+
+    let analyticsAllowed = false;
+    try { analyticsAllowed = localStorage.getItem("swaymark-analytics-consent") === "allowed"; } catch {}
+    try {
+      sessionStorage.setItem(receiptKey, JSON.stringify({ savedAt: Date.now(), analyticsAllowed }));
+    } catch {
+      // Keep the confirmed result visible here if the browser cannot carry a receipt to /thanks.
+      form.dispatchEvent(new Event("swaymark:enquiry-confirmed-in-place"));
+      return;
+    }
+    location.assign("/thanks");
   }
 
   window.addEventListener("pagehide", () => {
-    pending?.abort();
+    if (!pending) return;
+    const controller = pending;
     pending = null;
-    restoreFields();
-    clearTimeout(retryTimer);
+    controller.abort();
+    unlockFields();
+    showFailure(retryMessage);
   });
   window.addEventListener("pageshow", event => {
     if (!event.persisted) return;
-    unlock();
-    status.textContent = "";
-    token = "";
-    if (widgetId !== undefined) window.turnstile.reset(widgetId);
+    if (saved) {
+      saved = false;
+      status.textContent = "";
+      button.disabled = false;
+    }
+    resetVerification();
   });
 
   form.addEventListener("submit", async event => {
-    if (busy) {
-      event.preventDefault();
+    event.preventDefault();
+    if (pending || saved) return;
+    if (!token) {
+      showFailure("Complete the security check, then select Send enquiry again. You can also email or call Janus below.");
       return;
     }
-    busy = true;
-    button.disabled = true;
-    if (!token) {
-      startEmailHandoff();
-      return; // Preserve native POST, including the provider's spam challenge.
-    }
 
-    event.preventDefault();
+    const id = getSubmissionId();
+    const body = {
+      submissionId: id,
+      name: fields.name.value, email: fields.email.value, business: fields.business.value,
+      service: fields.service.value, timeframe: fields.timeframe.value, message: fields.message.value,
+      honey: fields._honey.value, consent: fields.privacy_ack.checked, turnstileToken: token
+    };
+    token = ""; // Each verification is usable once, including when the response is unknown.
     const controller = new AbortController();
     pending = controller;
     const timeout = setTimeout(() => controller.abort(), 9000);
-    const verification = token;
-    token = ""; // Turnstile tokens are single-use.
-    status.textContent = "Submitting your project details…";
-    // Keep the email and HQ copies consistent while the visitor waits.
-    lockedFields = Array.from(fields).filter(field => field.name && field.type !== "hidden" && !field.disabled);
+    button.disabled = true;
+    status.textContent = "Sending your enquiry…";
+    lockedFields = Array.from(fields).filter(field => field.name && !field.disabled);
     lockedFields.forEach(field => { field.disabled = true; });
+
+    let confirmed = false;
+    let failure = retryMessage;
     try {
-      await fetch("https://glopetsbjaoxutjghgdo.supabase.co/functions/v1/swaymark-public-enquiry", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: fields.name.value, email: fields.email.value, business: fields.business.value,
-          service: fields.service.value, timeframe: fields.timeframe.value, message: fields.message.value,
-          honey: fields._honey.value, consent: fields.privacy_ack.checked, turnstileToken: verification
-        }),
-        cache: "no-store", signal: controller.signal
+      const response = await fetch(enquiryUrl, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        cache: "no-store", redirect: "error", signal: controller.signal
       });
+      if (response.status === 200 || response.status === 201) {
+        const result = await response.json();
+        confirmed = result?.ok === true && result.synced === true && result.submissionId === id;
+      } else if (response.status === 409) {
+        failure = "This retry has different details from the original enquiry. Restore the original details and try again, or email or call Janus below.";
+      }
     } catch {
-      // Network errors and timeouts still proceed to the original email form.
+      // Keep the fields and ID whether the request failed before or after HQ received it.
     } finally {
       clearTimeout(timeout);
       if (pending === controller) {
         pending = null;
-        restoreFields();
-        startEmailHandoff();
-        HTMLFormElement.prototype.submit.call(form);
+        unlockFields();
+        if (confirmed) showConfirmation();
+        else {
+          resetVerification();
+          showFailure(failure);
+        }
       }
     }
   });
+
+  const script = document.createElement("script");
+  script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+  script.async = true;
+  script.addEventListener("error", verificationUnavailable);
+  script.addEventListener("load", () => {
+    try {
+      widgetId = window.turnstile.render(widget, {
+        sitekey: sync.siteKey,
+        action: "swaymark_contact",
+        size: window.matchMedia("(max-width: 480px)").matches ? "compact" : "normal",
+        "response-field": false,
+        callback: value => { token = value; },
+        "expired-callback": resetVerification,
+        "error-callback": verificationUnavailable,
+        "timeout-callback": verificationUnavailable
+      });
+    } catch {
+      verificationUnavailable();
+    }
+  });
+
+  fallback.hidden = true;
+  form.hidden = false;
+  document.head.append(script);
 })();

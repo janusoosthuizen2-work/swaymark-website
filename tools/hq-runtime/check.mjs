@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 import "./push.mjs";
+import "./gmail.mjs";
 
 const source=readFileSync(new URL("../../hq/app.js",import.meta.url),"utf8");
 function fixture(){
@@ -82,4 +83,23 @@ test("background checker leaves active edits and hidden tabs alone",async()=>{
  context.document.querySelector=selector=>selector==="#edit-dialog"?{}:null;
  await run('checkNewWebsiteEnquiries()');
  assert.equal(run('calls'),0);
+});
+
+test("both private enquiry editors preserve the website receipt across owner edits",async()=>{
+ const {run}=fixture();
+ run('S.items=[{id:"lead",kind:"enquiries",websiteIntakeFingerprint:"original"}]; db=async (method,path,body)=>{globalThis.saved=body.payload}; fetchItems=async()=>true;');
+ await run('modify("lead",{name:"Edited"})');
+ assert.equal(run('JSON.stringify(saved)'),JSON.stringify({name:"Edited",websiteIntakeFingerprint:"original"}));
+
+ const secureApp=readFileSync(new URL("../../app/secure.js",import.meta.url),"utf8");
+ const scriptEnd=secureApp.indexOf('document.addEventListener("click",actionHandler);');
+ assert.ok(scriptEnd>0);
+ const context={window:{},document:{getElementById:()=>null,querySelector:()=>null}};
+ vm.runInNewContext(secureApp.slice(0,scriptEnd)+`
+ db.enquiries.push({id:"lead",websiteIntakeFingerprint:"original"});
+ api=async (method,path,body)=>{globalThis.saved=body.payload};
+ globalThis.save=storeRecord;
+ })();`,context);
+ await context.save("PATCH","enquiries","lead",{name:"Edited"});
+ assert.equal(JSON.stringify(context.saved),JSON.stringify({name:"Edited",websiteIntakeFingerprint:"original"}));
 });

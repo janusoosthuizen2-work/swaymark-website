@@ -177,7 +177,12 @@ async function fetchItems(){
  }
 }
 async function add(kind,payload){await db("POST","",{kind,payload});await fetchItems();}
-async function modify(id,payload){await db("PATCH","?id=eq."+encodeURIComponent(id),{payload,updated_at:new Date().toISOString()});await fetchItems();}
+async function modify(id,payload){
+ const fingerprint=byId("enquiries",id)?.websiteIntakeFingerprint;
+ if(typeof fingerprint==="string")payload={...payload,websiteIntakeFingerprint:fingerprint};
+ await db("PATCH","?id=eq."+encodeURIComponent(id),{payload,updated_at:new Date().toISOString()});
+ await fetchItems();
+}
 async function remove(id){await db("DELETE","?id=eq."+encodeURIComponent(id));await fetchItems();}
 async function bulk(rows){for(let i=0;i<rows.length;i+=50)await db("POST","",rows.slice(i,i+50));await fetchItems();}
 function go(page,id){S.page=page;S.siteId=id||null;S.tab="overview";S.search="";S.filter="All";S.menu=false;render();}

@@ -24,9 +24,6 @@
   const campaignKeys = ["utm_source", "utm_medium", "utm_campaign"];
 
   const preferenceKey = "swaymark-analytics-consent";
-  const enquiryKey = "swaymark-enquiry-confirmation";
-  const confirmationPrefix = "#enquiry-confirmation=";
-  const enquiryExpiry = 2 * 60 * 60 * 1000;
   const disableKey = `ga-disable-${config.measurementId}`;
 
   function savedPreference() {
@@ -67,35 +64,11 @@
     return "";
   }
 
-  const form = document.querySelector("[data-enquiry-form]");
-  form?.addEventListener("swaymark:email-handoff", () => {
-    const destination = form.elements.namedItem("_next");
-    destination.value = destination.defaultValue;
-    if (preference !== "allowed") return;
-    try {
-      const token = crypto.randomUUID();
-      sessionStorage.setItem(enquiryKey, JSON.stringify({ token, createdAt: Date.now() }));
-      destination.value += confirmationPrefix + token;
-    } catch {
-      // Analytics must leave the default provider return intact if storage is unavailable.
-    }
-  });
-
-  function consumeConfirmation() {
-    if (path !== "/thanks" || !location.hash.startsWith(confirmationPrefix)) return false;
-    const token = location.hash.slice(confirmationPrefix.length);
-    history.replaceState(history.state, "", location.pathname + location.search);
-    try {
-      const pending = JSON.parse(sessionStorage.getItem(enquiryKey));
-      if (!pending || pending.token !== token) return false;
-      sessionStorage.removeItem(enquiryKey);
-      const age = Date.now() - pending.createdAt;
-      return preference === "allowed" && age >= 0 && age <= enquiryExpiry;
-    } catch {
-      return false;
-    }
-  }
-  const enquiryConfirmed = consumeConfirmation();
+  const enquiryConfirmed = preference === "allowed" && path === "/thanks" &&
+    document.querySelector("[data-enquiry-receipt][data-enquiry-lead]") !== null;
+  document.querySelector("[data-enquiry-form]")?.addEventListener("swaymark:enquiry-confirmed-in-place", () => {
+    if (preference === "allowed") window.dataLayer.push({ event: "generate_lead" });
+  }, { once: true });
 
   function startAnalytics() {
     tagStarted = true;
@@ -120,7 +93,6 @@
 
   function stopAnalytics() {
     window[disableKey] = true;
-    try { sessionStorage.removeItem(enquiryKey); } catch {}
     document.cookie.split(";").forEach(cookie => {
       const name = cookie.trim().split("=")[0];
       if (/^_ga(?:_[A-Z0-9]+)?$/i.test(name)) {
