@@ -5,7 +5,10 @@
   if (!config || location.origin !== config.origin ||
       !/^GTM-[A-Z0-9]+$/.test(config.containerId) || !/^G-[A-Z0-9]+$/.test(config.measurementId)) return;
 
-  const pages = new Set(["/", "/services", "/work", "/about", "/contact", "/privacy", "/terms", "/thanks"]);
+  const pages = new Set([
+    "/", "/services", "/services/web-design", "/services/seo",
+    "/work", "/about", "/contact", "/privacy", "/terms", "/thanks"
+  ]);
   function cleanPath(path) {
     const clean = path.replace(/\/$/, "").replace(/\.html$/, "");
     return !clean || clean === "/index" ? "/" : clean;
