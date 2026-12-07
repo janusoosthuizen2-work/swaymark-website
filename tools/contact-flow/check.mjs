@@ -222,6 +222,58 @@ test("analytics waits for consent, sanitizes page data, and stops after withdraw
   assert.deepEqual(errors, []);
 });
 
+test("campaign analytics keeps only a complete approved source, medium and campaign after consent", async t => {
+  const { page, tagRequests, errors } = await fixture(t, { analytics: true });
+  const approved = "utm_source=linkedin&utm_medium=social&utm_campaign=website_launch";
+  const untracked = "service=website&email=private%40example.invalid&gclid=private-click-id&utm_content=private-content";
+  const entry = `${site}/contact?${untracked}&${approved}#private-fragment`;
+  const pageData = () => page.evaluate(() => window.dataLayer.find(value => value.sw_page_location));
+
+  await page.goto(entry);
+  assert.deepEqual(await analyticsEvents(page), []);
+  assert.equal(tagRequests.length, 0);
+  await declineAnalytics(page);
+  await page.reload();
+  assert.deepEqual(await analyticsEvents(page), []);
+  assert.equal(tagRequests.length, 0);
+  await page.getByRole("button", { name: "Analytics settings" }).click();
+  await allowAnalytics(page);
+  assert.equal((await pageData()).sw_page_location, `${site}/contact?${approved}`);
+  assert.equal(await page.locator("#service option:checked").getAttribute("data-service"), "website");
+
+  const accepted = [
+    ["instagram", "social", "seo_improvements"],
+    ["facebook", "social", "website_care"],
+    ["outreach", "email", "website_launch"],
+    ["whatsapp", "referral", "seo_improvements"],
+    ["partner", "referral", "website_care"]
+  ];
+  for (const [source, medium, campaign] of accepted) {
+    const query = `utm_source=${source}&utm_medium=${medium}&utm_campaign=${campaign}`;
+    await page.goto(`${site}/services?${query}&${untracked}#seo`, { referer: entry.split("#")[0] });
+    assert.deepEqual(await pageData(), {
+      sw_page_location: `${site}/services?${query}`,
+      sw_page_referrer: `${site}/contact`
+    });
+  }
+
+  const rejected = [
+    "utm_source=linkedin&utm_medium=social",
+    "utm_source=linkedin&utm_medium=email&utm_campaign=website_launch",
+    "utm_source=unlisted&utm_medium=social&utm_campaign=website_launch",
+    "utm_source=linkedin&utm_medium=social&utm_campaign=private%40example.invalid",
+    "utm_source=linkedin&utm_medium=social&utm_campaign=Website_Launch",
+    `${approved}&utm_source=linkedin`,
+    `${approved}&utm_medium=email`,
+    `${approved}&utm_campaign=seo_improvements`
+  ];
+  for (const query of rejected) {
+    await page.goto(`${site}/services?${query}&${untracked}#private-fragment`);
+    assert.equal((await pageData()).sw_page_location, `${site}/services`);
+  }
+  assert.deepEqual(errors, []);
+});
+
 for (const widget of [true, false]) {
   test(`only the provider return records one lead when the HQ widget is ${widget ? "ready" : "blocked"}`, async t => {
     const { page, emailPosts, errors } = await fixture(t, { analytics: true, widget });
