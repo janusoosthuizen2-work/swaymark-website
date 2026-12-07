@@ -13,6 +13,13 @@
   const path = cleanPath(location.pathname);
   if (!pages.has(path)) return;
 
+  const campaignMediums = new Map([
+    ["linkedin", "social"], ["instagram", "social"], ["facebook", "social"],
+    ["outreach", "email"], ["whatsapp", "referral"], ["partner", "referral"]
+  ]);
+  const campaignNames = new Set(["website_launch", "seo_improvements", "website_care"]);
+  const campaignKeys = ["utm_source", "utm_medium", "utm_campaign"];
+
   const preferenceKey = "swaymark-analytics-consent";
   const enquiryKey = "swaymark-enquiry-confirmation";
   const confirmationPrefix = "#enquiry-confirmation=";
@@ -29,6 +36,20 @@
   }
   let preference = savedPreference();
   let tagStarted = false;
+
+  function pageLocationForAnalytics() {
+    const pageLocation = location.origin + path;
+    const query = new URLSearchParams(location.search);
+    if (campaignKeys.some(key => query.getAll(key).length !== 1)) return pageLocation;
+
+    const source = query.get("utm_source");
+    const medium = query.get("utm_medium");
+    const campaign = query.get("utm_campaign");
+    if (campaignMediums.get(source) !== medium || !campaignNames.has(campaign)) return pageLocation;
+
+    const campaignQuery = new URLSearchParams({ utm_source: source, utm_medium: medium, utm_campaign: campaign });
+    return `${pageLocation}?${campaignQuery}`;
+  }
 
   function referrerForAnalytics() {
     if (!document.referrer) return "";
@@ -82,7 +103,7 @@
       analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied"
     });
     gtag("consent", "update", { analytics_storage: "granted" });
-    dataLayer.push({ sw_page_location: location.origin + path, sw_page_referrer: referrerForAnalytics() });
+    dataLayer.push({ sw_page_location: pageLocationForAnalytics(), sw_page_referrer: referrerForAnalytics() });
     dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
     dataLayer.push({ event: "page_view" });
     if (enquiryConfirmed) dataLayer.push({ event: "generate_lead" });
