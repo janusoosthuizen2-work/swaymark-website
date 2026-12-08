@@ -182,7 +182,8 @@ Deno.serve(async req=>{
  const submissionId=b.submissionId?.toLowerCase();
  const name=clean(b.name,120),email=clean(b.email,180).toLowerCase(),message=clean(b.message,2000),business=clean(b.business,140),service=clean(b.service,120),timeframe=clean(b.timeframe,100),token=clean(b.turnstileToken,2500);
  if(name.length<2||!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)||message.length<10||!service||b.consent!==true||token.length<10)return response(400,{ok:false,error:"Complete the required fields and security check"});
- const secret=clean(Deno.env.get("SWAYMARK_TURNSTILE_SECRET"),500);
+ const secretName=submissionId ? "SWAYMARK_HQ_TURNSTILE_SECRET" : "SWAYMARK_TURNSTILE_SECRET";
+ const secret=clean(Deno.env.get(secretName),500);
  if(!secret)return response(503,{ok:false,error:"App intake is not activated"});
  let check;try{
  const r=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({secret,response:token})});
