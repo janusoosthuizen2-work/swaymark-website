@@ -206,7 +206,7 @@ def main():
             check(set(SERVICE_ENQUIRIES) <= set(pages[path].main_links), path, "missing contextual links to the service pages")
         for path, service in SERVICE_ENQUIRIES.items():
             other_service = set(SERVICE_ENQUIRIES) - {path}
-            expected_links = other_service | {"/services", "/work#swaymark-launch", f"/contact?service={service}#project-enquiry"}
+            expected_links = other_service | {"/services", "/work#perth-case", f"/contact?service={service}#project-enquiry"}
             check(expected_links <= set(pages[path].main_links), path, "missing service hub, proof, related service or enquiry link")
 
     for path in PROTECTED_PATHS:
