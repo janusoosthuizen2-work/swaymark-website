@@ -759,3 +759,24 @@ body { background: #f8f9f3; }
 .enquiry-alternative textarea { width: 100%; min-height: 9em; }
 .enquiry-alternative [hidden] { display: none; }
 .sw-sync-captcha, .sw-sync-status { flex-basis: 100%; }
+
+
+/* Former-role case study. */
+.perth-proof { background: #dce7d1; }
+.perth-proof-inner { width: min(100%, 430px); margin: auto; padding: clamp(18px, 3vw, 32px); border-radius: 20px; background: #11221b; color: #f3f6ee; text-align: left; }
+.perth-proof-inner .eyebrow { color: #d0eb9f; }
+.perth-proof-inner ol { list-style: none; margin: 18px 0 14px; padding: 0; counter-reset: case-step; }
+.perth-proof-inner li { position: relative; padding: 12px 0 12px 44px; border-top: 1px solid #435549; counter-increment: case-step; }
+.perth-proof-inner li::before { content: "0" counter(case-step); position: absolute; left: 0; top: 12px; color: #d0eb9f; font-weight: 750; }
+.perth-proof-inner li strong, .perth-proof-inner li span { display: block; }
+.perth-proof-inner li span, .perth-proof-inner p { color: #cadacf; font-size: .86rem; line-height: 1.5; }
+.perth-proof-inner li span { margin-top: 3px; }
+.perth-proof-inner p { margin: 8px 0 0; }
+.perth-case { scroll-margin-top: 100px; }
+.perth-metrics { margin: 21px 0; padding: 16px; border: 1px solid #d7e2d0; border-radius: 14px; background: #eff4eb; }
+.perth-metrics dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.perth-metrics dl > div { display: flex; flex-direction: column-reverse; gap: 4px; }
+.perth-metrics dt { color: #415449; font-size: .78rem; line-height: 1.35; }
+.perth-metrics dd { margin: 0; color: #11221b; font-size: clamp(1.35rem, 3vw, 2.15rem); font-weight: 800; line-height: 1.1; }
+.perth-metrics p { margin: 12px 0 0; font-size: .77rem; line-height: 1.55; color: #415449; }
+.perth-public-links { display: flex; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 18px; }
