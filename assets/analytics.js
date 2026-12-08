@@ -2,26 +2,12 @@
   "use strict";
 
   const config = window.SWAYMARK_CONFIG?.analytics;
-  if (!config || location.origin !== config.origin ||
+  const previewOrigin = "https://codex-swaymark-hq-private-test.swaymark.pages.dev";
+  if (!config || location.origin !== previewOrigin ||
       !/^GTM-[A-Z0-9]+$/.test(config.containerId) || !/^G-[A-Z0-9]+$/.test(config.measurementId)) return;
 
-  const pages = new Set([
-    "/", "/services", "/services/web-design", "/services/seo",
-    "/work", "/about", "/contact", "/privacy", "/terms", "/thanks"
-  ]);
-  function cleanPath(path) {
-    const clean = path.replace(/\/$/, "").replace(/\.html$/, "");
-    return !clean || clean === "/index" ? "/" : clean;
-  }
-  const path = cleanPath(location.pathname);
-  if (!pages.has(path)) return;
-
-  const campaignMediums = new Map([
-    ["linkedin", "social"], ["instagram", "social"], ["facebook", "social"],
-    ["outreach", "email"], ["whatsapp", "referral"], ["partner", "referral"]
-  ]);
-  const campaignNames = new Set(["website_launch", "seo_improvements", "website_care"]);
-  const campaignKeys = ["utm_source", "utm_medium", "utm_campaign"];
+  const path = location.pathname.replace(/\/$/, "").replace(/\.html$/, "");
+  if (path !== "/contact" && path !== "/thanks") return;
 
   const preferenceKey = "swaymark-analytics-consent";
   const disableKey = `ga-disable-${config.measurementId}`;
@@ -37,40 +23,11 @@
   let preference = savedPreference();
   let tagStarted = false;
 
-  function pageLocationForAnalytics() {
-    const pageLocation = location.origin + path;
-    const query = new URLSearchParams(location.search);
-    if (campaignKeys.some(key => query.getAll(key).length !== 1)) return pageLocation;
-
-    const source = query.get("utm_source");
-    const medium = query.get("utm_medium");
-    const campaign = query.get("utm_campaign");
-    if (campaignMediums.get(source) !== medium || !campaignNames.has(campaign)) return pageLocation;
-
-    const campaignQuery = new URLSearchParams({ utm_source: source, utm_medium: medium, utm_campaign: campaign });
-    return `${pageLocation}?${campaignQuery}`;
-  }
-
-  function referrerForAnalytics() {
-    if (!document.referrer) return "";
-    const referrer = new URL(document.referrer);
-    if (referrer.origin === location.origin) {
-      const referrerPath = cleanPath(referrer.pathname);
-      return pages.has(referrerPath) ? referrer.origin + referrerPath : "";
-    }
-    if (/^https?:$/.test(referrer.protocol) && !/(^|\.)formsubmit\.co$/.test(referrer.hostname)) {
-      return referrer.origin + "/";
-    }
-    return "";
-  }
-
   const enquiryConfirmed = preference === "allowed" && path === "/thanks" &&
     document.querySelector("[data-enquiry-receipt][data-enquiry-lead]") !== null;
-  document.querySelector("[data-enquiry-form]")?.addEventListener("swaymark:enquiry-confirmed-in-place", () => {
-    if (preference === "allowed") window.dataLayer.push({ event: "generate_lead" });
-  }, { once: true });
 
   function startAnalytics() {
+    if (!enquiryConfirmed || tagStarted) return;
     tagStarted = true;
     window[disableKey] = false;
     const dataLayer = window.dataLayer = window.dataLayer || [];
@@ -79,10 +36,10 @@
       analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied"
     });
     gtag("consent", "update", { analytics_storage: "granted" });
-    dataLayer.push({ sw_page_location: pageLocationForAnalytics(), sw_page_referrer: referrerForAnalytics() });
+    dataLayer.push({ sw_page_location: previewOrigin + "/thanks", sw_page_referrer: previewOrigin + "/contact" });
     dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
     dataLayer.push({ event: "page_view" });
-    if (enquiryConfirmed) dataLayer.push({ event: "generate_lead" });
+    dataLayer.push({ event: "generate_lead" });
 
     const script = document.createElement("script");
     script.src = `https://www.googletagmanager.com/gtm.js?id=${config.containerId}`;
@@ -151,13 +108,6 @@
     }
     main.tabIndex = -1;
     main.focus({ preventScroll: true });
-  });
-
-  document.addEventListener("click", event => {
-    if (preference !== "allowed" || event.defaultPrevented) return;
-    const href = event.target.closest("a[href]")?.getAttribute("href") || "";
-    if (href.startsWith("mailto:")) window.dataLayer.push({ event: "email_click" });
-    if (href.startsWith("tel:")) window.dataLayer.push({ event: "phone_click" });
   });
 
   function syncPreference() {

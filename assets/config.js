@@ -5,5 +5,5 @@ window.SWAYMARK_CONFIG = {
   // Public Google Tag Manager and GA4 IDs. Both are required to enable analytics.
   analytics: { origin: 'https://swaymark.pages.dev', containerId: 'GTM-WMKGMTNJ', measurementId: 'G-RR8LHHYKS9' },
   // Public Turnstile site key; private verification secret stays in Supabase.
-  hqSync: { enabled: true, siteKey: '0x4AAAAAAGFP9e-QYtTniXjk' }
+  hqSync: { enabled: true, siteKey: '0x4AAAAAAGkfzwv1nPWk5sWK' }
 };

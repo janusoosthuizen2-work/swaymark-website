@@ -33,7 +33,7 @@ export async function notifyBusinessInbox(submissionId) {
   const message = [
     `From: SWAYMARK HQ <${mailbox}>`,
     `To: ${mailbox}`,
-    `Subject: New SWAYMARK website enquiry [${submissionId}]`,
+    `Subject: SWAYMARK E2E TEST - DO NOT ACTION [${submissionId}]`,
     `Message-ID: <enquiry-${submissionId}@swaymark.pages.dev>`,
     "MIME-Version: 1.0",
     "Content-Type: text/plain; charset=UTF-8",

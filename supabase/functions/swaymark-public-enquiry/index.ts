@@ -1,13 +1,24 @@
-// SWAYMARK HQ: protected public lead intake (owner only). Requires Turnstile.
+// SWAYMARK HQ: single-enquiry QA preview. Deploy only as swaymark-enquiry-preview.
 // Deploy with verify_jwt=false. Supabase injects the admin key as a server-side secret.
+import { timingSafeEqual } from "node:crypto";
 import { notifyBusinessInbox } from "./gmail.js";
 
-const ORIGIN="https://swaymark.pages.dev";
+const HOSTNAME = "codex-swaymark-hq-private-test.swaymark.pages.dev";
+const ORIGIN = "https://" + HOSTNAME;
+const FUNCTION_PATHS = new Set(["/swaymark-enquiry-preview", "/functions/v1/swaymark-enquiry-preview"]);
+const QA_PASSCODE = /^[0-9a-f]{64}$/;
+const QA_FIELDS = Object.freeze({
+ name: "SWAYMARK E2E TEST - DO NOT ACTION",
+ email: "swaymark.studio@gmail.com",
+ business: "SWAYMARK E2E TEST - DO NOT ACTION",
+ service: "Performance & analytics",
+ timeframe: "",
+ message: "SWAYMARK E2E TEST - DO NOT ACTION. Synthetic verification of the HQ receipt and enquiry notification. No client work is requested."
+});
 const OWNER_ID="ceefdeb8-7358-4ece-969a-2505f373d0f5";
 const API="https://glopetsbjaoxutjghgdo.supabase.co";
-const UUID_V4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_V4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const HEAD={"Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Headers":"content-type, authorization, apikey","Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Max-Age":"600","Vary":"Origin","Cache-Control":"no-store"};
-const clean=(v,n=200)=>typeof v==="string"?v.trim().slice(0,n):"";
 function response(status,obj){return Response.json(obj,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex",...HEAD}});}
 async function bodyJson(req){
  if(Number(req.headers.get("content-length")||0)>12000)throw Error("large");
@@ -43,49 +54,11 @@ async function pushTable(key, table, query, init = {}) {
  if (!result.ok) throw Error("Notification storage returned "+result.status);
  return result;
 }
-async function signingKeys(key, create = false) {
- const read = async () => (await (await pushTable(key,"swaymark_push_keys","?id=eq.true&select=public_key,private_jwk")).json())[0];
- let saved = await read();
- if (saved || !create) return saved;
- const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
- const publicKey = base64url(new Uint8Array(await crypto.subtle.exportKey("raw",pair.publicKey)));
- await pushTable(key,"swaymark_push_keys","?on_conflict=id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},
-  body:JSON.stringify({id:true,public_key:publicKey,private_jwk:await crypto.subtle.exportKey("jwk",pair.privateKey)})});
- saved = await read(); // Concurrent first devices must receive the same persisted key.
- if (!saved) throw Error("Notification key unavailable");
- return saved;
+async function signingKeys(key) {
+ const stored = await pushTable(key, "swaymark_push_keys", "?id=eq.true&select=public_key,private_jwk");
+ return (await stored.json())[0];
 }
-async function manageDevice(req, body) {
- const bearer = req.headers.get("Authorization");
- if (!bearer?.startsWith("Bearer ")) return response(401,{error:"Please sign in to HQ."});
- const key = serviceKey();
- if (!key) return response(503,{error:"Notification storage unavailable."});
- try {
-  const user = await fetch(API+"/auth/v1/user",{headers:{apikey:key,Authorization:bearer},signal:AbortSignal.timeout(6000)});
-  if (!user.ok) return response(user.status === 401 || user.status === 403 ? 401 : 503,{error:"Could not verify the HQ session."});
-  if ((await user.json()).id !== OWNER_ID) return response(403,{error:"This workspace is private."});
-  if (body.action === "key") return response(200,{publicKey:(await signingKeys(key,true)).public_key});
-  const endpoint = pushEndpoint(body.endpoint);
-  if (!endpoint) return response(400,{error:"Unsupported notification service."});
-  const filter = "?owner_id=eq."+OWNER_ID+"&endpoint=eq."+encodeURIComponent(endpoint);
-  if (body.action === "status") {
-   const rows = await (await pushTable(key,"swaymark_push_devices",filter+"&select=created_at")).json();
-   return response(200,{enabled:rows.length === 1});
-  }
-  if (body.action === "test") {
-   const rows = await (await pushTable(key,"swaymark_push_devices",filter+"&select=endpoint")).json();
-   if (!rows.length) return response(409,{error:"Enable alerts on this device first."});
-   const [accepted] = await deliverTo(key,rows);
-   return response(accepted ? 200 : 503,{accepted:!!accepted});
-  }
-  if (body.action === "subscribe") {
-   await pushTable(key,"swaymark_push_devices","?on_conflict=endpoint",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},body:JSON.stringify({owner_id:OWNER_ID,endpoint})});
-  } else if (body.action === "unsubscribe") {
-   await pushTable(key,"swaymark_push_devices",filter,{method:"DELETE"});
-  } else return response(400,{error:"Unknown device action."});
-  return response(200,{enabled:body.action === "subscribe"});
- } catch { return response(503,{error:"Device alerts are temporarily unavailable. Try again."}); }
-}
+
 async function notifyDevices(key) {
  const rows = await (await pushTable(key,"swaymark_push_devices","?owner_id=eq."+OWNER_ID+"&select=endpoint")).json();
  if (rows.length) await deliverTo(key,rows);
@@ -169,35 +142,88 @@ async function saveWebsiteEnquiry(key, submissionId, fields, payload) {
  if (matches.length === 1 && matches[0].id === submissionId) return response(200, receipt);
  return response(409, {ok:false,error:"This enquiry reference is already in use."});
 }
-Deno.serve(async req=>{
- if(req.headers.get("origin")!==ORIGIN)return Response.json({ok:false,error:"Origin not allowed"},{status:403});
- if(req.method==="OPTIONS")return new Response(null,{status:204,headers:HEAD});
- if(req.method!=="POST")return response(405,{ok:false,error:"Method not allowed"});
- if(!String(req.headers.get("content-type")||"").toLowerCase().startsWith("application/json"))return response(415,{ok:false,error:"JSON required"});
- let b;try{b=await bodyJson(req);}catch(err){return response(err.message==="large"?413:400,{ok:false,error:"Invalid request"});}
- if(!b||typeof b!=="object"||Array.isArray(b))return response(400,{ok:false,error:"Invalid submission"});
- if(new URL(req.url).pathname.endsWith("/devices"))return manageDevice(req,b);
- if(clean(b._honey||b.honey))return response(200,{ok:true});
- if(Object.hasOwn(b,"submissionId") && (typeof b.submissionId!=="string" || !UUID_V4.test(b.submissionId)))return response(400,{ok:false,error:"Invalid enquiry reference"});
- const submissionId=b.submissionId?.toLowerCase();
- const name=clean(b.name,120),email=clean(b.email,180).toLowerCase(),message=clean(b.message,2000),business=clean(b.business,140),service=clean(b.service,120),timeframe=clean(b.timeframe,100),token=clean(b.turnstileToken,2500);
- if(name.length<2||!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)||message.length<10||!service||b.consent!==true||token.length<10)return response(400,{ok:false,error:"Complete the required fields and security check"});
- const secret=clean(Deno.env.get("SWAYMARK_TURNSTILE_SECRET"),500);
- if(!secret)return response(503,{ok:false,error:"App intake is not activated"});
- let check;try{
- const r=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({secret,response:token})});
- if(!r.ok)throw Error("unavailable");check=await r.json();
- }catch{return response(503,{ok:false,error:"Security check unavailable"});}
- if(!check?.success||check.hostname!=="swaymark.pages.dev"||check.action!=="swaymark_contact")return response(403,{ok:false,error:"Security check failed"});
- const key=serviceKey();
- if(!key)return response(503,{ok:false,error:"App storage unavailable"});
- const fields={name,email,business,service,timeframe,message};
- const payload={...fields,source:"Website",status:"New",followup:"",notes:message,consentAt:new Date().toISOString(),sourceWebsite:ORIGIN};
- try{
- if(submissionId)return await saveWebsiteEnquiry(key,submissionId,fields,payload);
- const r=await fetch(API+"/rest/v1/swaymark_items",{method:"POST",headers:{"apikey":key,"Content-Type":"application/json","Prefer":"return=minimal"},body:JSON.stringify({owner_id:OWNER_ID,kind:"enquiries",payload})});
- if(!r.ok){console.error("Enquiry save status",r.status);return response(503,{ok:false,error:"App sync unavailable"});}
- EdgeRuntime.waitUntil(notifyDevices(key).catch(()=>console.warn("Device alerts unavailable")));
- return response(201,{ok:true,synced:true});
- }catch{return response(503,{ok:false,error:"App sync unavailable"});}
+function validPasscode(value) {
+ return typeof value === "string" && value.length === 64 && QA_PASSCODE.test(value);
+}
+
+Deno.serve(async req => {
+ if (!FUNCTION_PATHS.has(new URL(req.url).pathname)) return response(404, {ok:false,error:"Route not found"});
+ if (req.headers.get("origin") !== ORIGIN) return Response.json({ok:false,error:"Origin not allowed"}, {
+  status:403,
+  headers:{"Cache-Control":"no-store","Vary":"Origin","X-Robots-Tag":"noindex"}
+ });
+ if (req.method === "OPTIONS") return new Response(null, {status:204,headers:HEAD});
+ if (req.method !== "POST") return response(405, {ok:false,error:"Method not allowed"});
+ const contentType = req.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+ if (contentType !== "application/json") return response(415, {ok:false,error:"JSON required"});
+
+ let body;
+ try {
+  body = await bodyJson(req);
+ } catch (error) {
+  return response(error.message === "large" ? 413 : 400, {ok:false,error:"Invalid request"});
+ }
+ if (!body || typeof body !== "object" || Array.isArray(body)) {
+  return response(400, {ok:false,error:"Invalid submission"});
+ }
+
+ const submissionId = Deno.env.get("SWAYMARK_ENQUIRY_QA_ID");
+ const passcode = Deno.env.get("SWAYMARK_ENQUIRY_QA_PASSCODE");
+ const secret = Deno.env.get("SWAYMARK_HQ_TURNSTILE_SECRET")?.trim();
+ if (!submissionId || submissionId.length !== 36 || !UUID_V4.test(submissionId) || !validPasscode(passcode) || !secret) {
+  return response(503, {ok:false,error:"Preview intake is not configured"});
+ }
+
+ const encoder = new TextEncoder();
+ if (
+  body.submissionId !== submissionId ||
+  !validPasscode(body.qaPasscode) ||
+  !timingSafeEqual(encoder.encode(body.qaPasscode), encoder.encode(passcode))
+ ) {
+  return response(403, {ok:false,error:"Preview authorization failed"});
+ }
+
+ const expectedFields = Object.entries(QA_FIELDS).every(([field, value]) => body[field] === value);
+ const token = body.turnstileToken;
+ if (
+  !expectedFields || body.consent !== true || body._honey !== "" || (body.honey !== undefined && body.honey !== "") ||
+  typeof token !== "string" || token.length === 0 || token.length > 2048 || token.trim() !== token
+ ) {
+  return response(400, {ok:false,error:"Submit the configured test fields and complete the security check"});
+ }
+ const key = serviceKey();
+ if (!key) return response(503, {ok:false,error:"App storage unavailable"});
+
+ let check;
+ try {
+  const result = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+   method:"POST",
+   headers:{"Content-Type":"application/json"},
+   signal:AbortSignal.timeout(6000),
+   body:JSON.stringify({secret,response:token})
+  });
+  if (!result.ok) throw Error("Siteverify unavailable");
+  check = await result.json();
+ } catch {
+  return response(503, {ok:false,error:"Security check unavailable"});
+ }
+ if (check?.success !== true || check.hostname !== HOSTNAME || check.action !== "swaymark_contact") {
+  return response(403, {ok:false,error:"Security check failed"});
+ }
+
+ // Use only the known synthetic fields. Never store the passcode or Turnstile token.
+ const payload = {
+  ...QA_FIELDS,
+  source:"Website",
+  status:"New",
+  followup:"",
+  notes:QA_FIELDS.message,
+  consentAt:new Date().toISOString(),
+  sourceWebsite:ORIGIN
+ };
+ try {
+  return await saveWebsiteEnquiry(key, submissionId, QA_FIELDS, payload);
+ } catch {
+  return response(503, {ok:false,error:"App sync unavailable"});
+ }
 });

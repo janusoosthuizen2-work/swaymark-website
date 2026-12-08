@@ -2,7 +2,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0b1615"><meta name="color-scheme" content="light">
 <title>Request a Website or SEO Quote | SWAYMARK</title><meta name="description" content="Ask Janus for a tailored website, SEO or marketing quote. Share your project goal through the enquiry form, email SWAYMARK directly or call to discuss the work.">
-<meta name="robots" content="index,follow,max-image-preview:large">
+<meta name="robots" content="noindex,nofollow">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Swaymark"><meta property="og:title" content="Request a Website or SEO Quote | SWAYMARK">
 <meta property="og:description" content="Ask Janus for a tailored website, SEO or marketing quote. Share your project goal through the enquiry form, email SWAYMARK directly or call to discuss the work.">
@@ -33,6 +33,13 @@
 <div class="contact-point"><strong>Prefer to talk?</strong><p><a class="text-link" href="tel:0704347735">070 434 7735</a></p></div></div></div>
 <div class="contact-panel" id="project-enquiry" tabindex="-1"><h2>Your project</h2>
 <p data-enquiry-fallback>To enquire without the online form, <a class="text-link" href="mailto:swaymark.studio@gmail.com">email Janus</a> or <a class="text-link" href="tel:0704347735">call 070 434 7735</a>.</p>
+<div data-enquiry-test-gate hidden>
+  <p>This preview sends one labelled test to SwayMark HQ and the business inbox. Choose Allow analytics before submitting so the test can check GA4.</p>
+  <div class="field"><label for="enquiry-test-id">Test submission ID</label><input id="enquiry-test-id" type="text" autocomplete="off" spellcheck="false" maxlength="36"></div>
+  <div class="field"><label for="enquiry-test-passcode">Test passcode</label><input id="enquiry-test-passcode" type="password" autocomplete="off" maxlength="64"></div>
+  <p data-enquiry-test-status role="status"></p>
+  <button class="btn btn-dark" data-enquiry-test-unlock type="button">Open test enquiry</button>
+</div>
 <form data-enquiry-form method="POST" accept-charset="UTF-8" hidden>
  <p class="note">Fields marked * are required. An enquiry carries no obligation to book.</p>
  <div class="form-hp" aria-hidden="true"><label for="contact-website">Leave this field empty</label><input type="text" id="contact-website" name="_honey" tabindex="-1" autocomplete="off"></div><div class="form-grid">
