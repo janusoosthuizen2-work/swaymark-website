@@ -3,7 +3,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { notifyBusinessInbox } from "./gmail.js";
 
-const HOSTNAME = "codex-swaymark-hq-private-test.swaymark.pages.dev";
+const HOSTNAME = "codex-swaymark-hq-private-te.swaymark.pages.dev";
 const ORIGIN = "https://" + HOSTNAME;
 const FUNCTION_PATHS = new Set(["/swaymark-enquiry-preview", "/functions/v1/swaymark-enquiry-preview"]);
 const QA_PASSCODE = /^[0-9a-f]{64}$/;

@@ -2,7 +2,7 @@
   "use strict";
 
   const config = window.SWAYMARK_CONFIG?.analytics;
-  const previewOrigin = "https://codex-swaymark-hq-private-test.swaymark.pages.dev";
+  const previewOrigin = "https://codex-swaymark-hq-private-te.swaymark.pages.dev";
   if (!config || location.origin !== previewOrigin ||
       !/^GTM-[A-Z0-9]+$/.test(config.containerId) || !/^G-[A-Z0-9]+$/.test(config.measurementId)) return;
 

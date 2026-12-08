@@ -2,7 +2,7 @@
 (async () => {
   "use strict";
 
-  const previewOrigin = "https://codex-swaymark-hq-private-test.swaymark.pages.dev";
+  const previewOrigin = "https://codex-swaymark-hq-private-te.swaymark.pages.dev";
   if (location.origin !== previewOrigin) return;
 
   const testKey = "swaymark-enquiry-test";
