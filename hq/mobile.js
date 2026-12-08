@@ -1,5 +1,6 @@
 /* Device permission and subscriptions belong to this installation of HQ. */
 window.HQMobile = (() => {
+  if (typeof HQ_ENABLED === "undefined" || !HQ_ENABLED) return;
   const worker = navigator.serviceWorker;
   const ready = worker ? worker.register("/hq/sw.js", {scope:"/hq/"}).then(() => worker.ready).catch(() => null) : Promise.resolve(null);
   let installPrompt, key, registration, subscription, enabled = false, busy = false;
@@ -49,13 +50,16 @@ window.HQMobile = (() => {
         const reg = await ready;
         if (!reg?.pushManager) throw Error();
         const sub = await reg.pushManager.getSubscription();
-        const result = sub ? await device("status", sub.endpoint) : null;
-        const publicKey = result?.enabled ? null : (await device("key")).publicKey;
+        const publicKey = keyBytes((await device("key")).publicKey);
+        const matches = usesCurrentKey(sub, publicKey);
+        const result = matches ? await device("status", sub.endpoint) : null;
         if (attempt !== sequence) return;
         registration = reg; subscription = sub; key = publicKey;
         enabled = !!result?.enabled;
         action = enabled ? "off" : "on";
-        status = enabled ? "Enquiry alerts are on for this device." : "Get a private alert on this device when a new website enquiry reaches HQ.";
+        if (enabled) status = "Enquiry alerts are on for this device.";
+        else if (sub && !matches) status = "Turn on alerts again to connect this device to the workspace.";
+        else status = "Get a private alert on this device when a new website enquiry reaches HQ.";
       } catch {
         if (attempt !== sequence) return;
         status = "HQ could not check alerts. Check your connection and try again.";
@@ -66,6 +70,11 @@ window.HQMobile = (() => {
   }
   function keyBytes(value) {
     return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+  }
+  function usesCurrentKey(sub, publicKey) {
+    const savedKey = sub?.options?.applicationServerKey;
+    if (!savedKey || savedKey.byteLength !== publicKey.length) return false;
+    return new Uint8Array(savedKey).every((byte, index) => byte === publicKey[index]);
   }
   async function disable(sub) {
     if (!sub) return;
@@ -95,7 +104,12 @@ window.HQMobile = (() => {
           status = permission === "denied" ? "Alerts are blocked. Allow notifications for HQ in your device settings." : "Permission was dismissed. Tap Turn on alerts to try again.";
           if (permission === "denied") action = "";
         } else {
-          subscription ||= await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:keyBytes(key)});
+          subscription = await registration.pushManager.getSubscription();
+          if (subscription && !usesCurrentKey(subscription, key)) {
+            await disable(subscription);
+            subscription = null;
+          }
+          subscription ||= await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:key});
           await device("subscribe", subscription.endpoint);
           enabled = true; action = "off"; status = "Enquiry alerts are on for this device.";
         }

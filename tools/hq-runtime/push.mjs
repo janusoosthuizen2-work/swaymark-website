@@ -6,11 +6,23 @@ import vm from "node:vm";
 
 const source = path => readFileSync(new URL("../../"+path,import.meta.url),"utf8");
 const origin = "https://swaymark.pages.dev";
-const owner = "ceefdeb8-7358-4ece-969a-2505f373d0f5";
+const project = "https://example-hq-project.supabase.co";
+const owner = "00000000-0000-4000-8000-000000000001";
+const secretKey = "sb_secret_mock-api-key";
+const publishableKey = "sb_publishable_mock-api-key";
+const runtimeEnv = {
+  SUPABASE_URL: project + "/",
+  SWAYMARK_HQ_OWNER_ID: owner,
+  SUPABASE_SECRET_KEYS: JSON.stringify({default:secretKey}),
+  SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({default:publishableKey}),
+  SWAYMARK_TURNSTILE_SECRET: "mock-legacy-turnstile",
+  SWAYMARK_HQ_TURNSTILE_SECRET: "mock-hq-turnstile"
+};
 const functionPath = "/functions/v1/swaymark-public-enquiry";
 const enquiry = {name:"Example",email:"sample@example.invalid",message:"Example private enquiry",service:"Website",consent:true,turnstileToken:"mocked-token"};
 
-function loadIntake(fetch, pending, notifyBusinessInbox, runtimeConsole = console) {
+function loadIntake(fetch, pending, notifyBusinessInbox, runtimeConsole = console, envOverrides = {}) {
+  const env = {...runtimeEnv, ...envOverrides};
   const script = source("supabase/functions/swaymark-public-enquiry/index.ts");
   const gmailImport = 'import { notifyBusinessInbox } from "./gmail.js";';
   assert.ok(script.includes(gmailImport));
@@ -18,10 +30,10 @@ function loadIntake(fetch, pending, notifyBusinessInbox, runtimeConsole = consol
   vm.runInNewContext(script.replace(gmailImport, ""), {
     URL,URLSearchParams,Response,Headers,TextDecoder,TextEncoder,AbortSignal,btoa,crypto:webcrypto,
     console:runtimeConsole,fetch,notifyBusinessInbox,
-    Deno:{env:{get:name=>name === "SUPABASE_SECRET_KEYS" ? '{"default":"mock-key"}' : "test"},serve:f=>handler=f},
+    Deno:{env:{get:name=>env[name]},serve:f=>handler=f},
     EdgeRuntime:{waitUntil:p=>pending.push(p)}
   });
-  return (suffix,body,bearer,requestOrigin=origin) => handler(new Request(origin+functionPath+suffix,{
+  return (suffix,body,bearer,requestOrigin=origin) => handler(new Request(project+functionPath+suffix,{
     method:"POST",headers:{origin:requestOrigin,"content-type":"application/json",...(bearer && {Authorization:"Bearer "+bearer})},body:JSON.stringify(body)
   }));
 }
@@ -32,7 +44,17 @@ test("only the owner can enrol, a saved lead triggers signed private alerts, and
   const fakeFetch = async (input, init={}) => {
     const url = new URL(input);
     const row = init.body && JSON.parse(init.body);
-    if (url.pathname === "/auth/v1/user") return Response.json({id:init.headers.Authorization === "Bearer owner" ? owner : "other"});
+    if (url.pathname === "/auth/v1/user") {
+      assert.equal(url.origin, project);
+      assert.equal(init.headers.apikey, publishableKey);
+      if (init.headers.Authorization === "Bearer former-project") return new Response(null,{status:401});
+      return Response.json({id:init.headers.Authorization === "Bearer owner" ? owner : "other"});
+    }
+    if (url.pathname.startsWith("/rest/v1/")) {
+      assert.equal(url.origin, project);
+      assert.equal(init.headers.get("apikey"), secretKey);
+      assert.equal(init.headers.has("Authorization"), false);
+    }
     if (url.hostname === "challenges.cloudflare.com") return Response.json({success:true,hostname:"swaymark.pages.dev",action:"swaymark_contact"});
     if (url.pathname === "/rest/v1/swaymark_items") { leads.push(row); return new Response(null,{status:201}); }
     if (url.pathname === "/rest/v1/swaymark_push_keys") {
@@ -57,6 +79,7 @@ test("only the owner can enrol, a saved lead triggers signed private alerts, and
   const device = (action,endpoint) => post("/devices",{action,endpoint},"owner");
   assert.equal((await post("/devices",{action:"key"})).status,401);
   assert.equal((await post("/devices",{action:"key"},"other")).status,403);
+  assert.equal((await post("/devices",{action:"key"},"former-project")).status,401);
   const {publicKey} = await (await device("key")).json();
   assert.equal(Buffer.from(publicKey,"base64url").length,65);
   const apple = "https://web.push.apple.com/Q123", expired = "https://fcm.googleapis.com/expired";
@@ -72,6 +95,8 @@ test("only the owner can enrol, a saved lead triggers signed private alerts, and
   assert.deepEqual(await lead.json(),{ok:true,synced:true});
   await Promise.all(pending);
   assert.equal(leads.length,1);
+  assert.equal(leads[0].owner_id, owner);
+  assert.equal(devices.get(apple).owner_id, owner);
   assert.equal(Object.hasOwn(leads[0],"id"),false);
   assert.equal(Object.hasOwn(leads[0].payload,"websiteIntakeFingerprint"),false);
   assert.deepEqual(emails,[]);
@@ -105,7 +130,9 @@ test("confirmed website enquiries save once under concurrency and scope receipts
       return Response.json([]);
     }
     assert.equal(url.pathname,"/rest/v1/swaymark_items");
-    assert.equal(init.headers.get("apikey"),"mock-key");
+    assert.equal(url.origin, project);
+    assert.equal(init.headers.get("apikey"), secretKey);
+    assert.equal(init.headers.has("Authorization"), false);
     assert.equal(url.searchParams.get("select"),"id");
     if (init.method === "POST") {
       assert.equal(init.headers.get("Prefer"),"resolution=ignore-duplicates,return=representation");
@@ -171,6 +198,59 @@ test("confirmed website enquiries save once under concurrency and scope receipts
   assert.equal(pushChecks,1);
   assert.deepEqual(emailAlerts,[[submissionId]]);
   assert.deepEqual(warnings,["Business inbox alert unavailable"]);
+});
+
+test("unconfigured projects, invalid owners, and public keys in place of admin keys fail before network calls", async () => {
+  for (const settings of [
+    {SUPABASE_URL:undefined},
+    {SUPABASE_URL:"http://example-hq-project.supabase.co"},
+    {SUPABASE_URL:project + "/unrelated"},
+    {SWAYMARK_HQ_OWNER_ID:undefined},
+    {SWAYMARK_HQ_OWNER_ID:"different-owner"},
+    {SUPABASE_SECRET_KEYS:JSON.stringify({default:publishableKey})}
+  ]) {
+    const requests = [], pending = [];
+    const post = loadIntake(async url => { requests.push(url); }, pending, async () => {}, console, settings);
+    assert.equal((await post("", enquiry)).status, 503);
+    assert.equal((await post("/devices", {action:"key"}, "owner")).status, 503);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(pending, []);
+  }
+});
+
+test("legacy project keys remain available when modern key dictionaries are absent", async () => {
+  const legacyServiceRole = "eyJservice.mock.signature";
+  const legacyAnon = "eyJanonymous.mock.signature";
+  const pending = [];
+  let saved = 0;
+  const fetch = async (input, init = {}) => {
+    const url = new URL(input);
+    if (url.hostname === "challenges.cloudflare.com") {
+      return Response.json({success:true,hostname:"swaymark.pages.dev",action:"swaymark_contact"});
+    }
+    assert.equal(url.origin, project);
+    if (url.pathname === "/auth/v1/user") {
+      assert.equal(init.headers.apikey, legacyAnon);
+      assert.equal(init.headers.Authorization, "Bearer owner");
+      return Response.json({id:owner});
+    }
+    assert.equal(init.headers.get("apikey"), legacyServiceRole);
+    assert.equal(init.headers.get("Authorization"), "Bearer " + legacyServiceRole);
+    if (url.pathname === "/rest/v1/swaymark_items") {
+      saved++;
+      return new Response(null,{status:201});
+    }
+    assert.equal(url.pathname, "/rest/v1/swaymark_push_devices");
+    return Response.json([]);
+  };
+  const post = loadIntake(fetch, pending, async () => {}, console, {
+    SUPABASE_SECRET_KEYS:undefined, SUPABASE_PUBLISHABLE_KEYS:undefined,
+    SUPABASE_SERVICE_ROLE_KEY:legacyServiceRole, SUPABASE_ANON_KEY:legacyAnon
+  });
+  assert.equal((await post("", enquiry)).status, 201);
+  assert.equal((await post("/devices", {action:"status",endpoint:"https://web.push.apple.com/test"}, "owner")).status, 200);
+  await Promise.all(pending);
+  assert.equal(saved, 1);
 });
 
 test("background alert displays and tapping it opens the shared HQ enquiry list", async () => {

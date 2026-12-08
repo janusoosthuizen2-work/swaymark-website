@@ -1,10 +1,13 @@
 // SWAYMARK HQ: protected public lead intake (owner only). Requires Turnstile.
-// Deploy with verify_jwt=false. Supabase injects the admin key as a server-side secret.
+// Deploy with verify_jwt=false. Supabase injects the deployed project URL and API keys.
+// Set SWAYMARK_HQ_OWNER_ID to the HQ owner account's UUID in that project.
 import { notifyBusinessInbox } from "./gmail.js";
 
 const ORIGIN="https://swaymark.pages.dev";
-const OWNER_ID="ceefdeb8-7358-4ece-969a-2505f373d0f5";
-const API="https://glopetsbjaoxutjghgdo.supabase.co";
+const OWNER_ID = (Deno.env.get("SWAYMARK_HQ_OWNER_ID") ?? "").trim().toLowerCase();
+const API = projectApi(Deno.env.get("SUPABASE_URL"));
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const PROJECT_CONFIGURED = Boolean(API && OWNER_ID.length === 36 && UUID.test(OWNER_ID));
 const UUID_V4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HEAD={"Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Headers":"content-type, authorization, apikey","Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Max-Age":"600","Vary":"Origin","Cache-Control":"no-store"};
 const clean=(v,n=200)=>typeof v==="string"?v.trim().slice(0,n):"";
@@ -16,9 +19,32 @@ async function bodyJson(req){
  try{for(;;){const r=await reader.read();if(r.done)break;size+=r.value.byteLength;if(size>12000){await reader.cancel();throw Error("large");}raw+=decoder.decode(r.value,{stream:true});}raw+=decoder.decode();return JSON.parse(raw);}
  finally{try{reader.releaseLock();}catch{}}
 }
+function projectApi(value) {
+ if (!value) return "";
+ try {
+  const url = new URL(value);
+  const isLocal = url.protocol === "http:" && ["kong", "localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !isLocal) return "";
+  return url.pathname === "/" && !url.username && !url.password && !url.search && !url.hash ? url.origin : "";
+ } catch { return ""; }
+}
+function projectKey(dictionaryName, legacyName, prefix) {
+ let key;
+ try { key = JSON.parse(Deno.env.get(dictionaryName) || "{}")?.default; }
+ catch { /* The legacy key can still be available. */ }
+ if (typeof key === "string" && key.startsWith(prefix) && key.length > prefix.length && /^[A-Za-z0-9_-]+$/.test(key)) return key;
+ const legacy = Deno.env.get(legacyName);
+ return legacy && /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(legacy) ? legacy : "";
+}
 function serviceKey() {
- try { return JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"); }
- catch { return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"); }
+ return projectKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY", "sb_secret_");
+}
+function serviceHeaders(key, existing) {
+ const headers = new Headers(existing);
+ headers.set("apikey", key);
+ // Legacy service_role keys are JWTs; new Supabase secret keys use apikey alone.
+ if (key.startsWith("eyJ")) headers.set("Authorization", "Bearer " + key);
+ return headers;
 }
 
 // Payload-free Web Push (RFC 8030/8292). Client details never leave the workspace.
@@ -34,10 +60,7 @@ function pushEndpoint(value) {
  } catch { return null; }
 }
 async function pushTable(key, table, query, init = {}) {
- const headers = new Headers(init.headers);
- headers.set("apikey",key);
- // Legacy service_role keys are JWTs; new Supabase secret keys use apikey alone.
- if (key.startsWith("eyJ")) headers.set("Authorization","Bearer "+key);
+ const headers = serviceHeaders(key, init.headers);
  if (init.body) headers.set("Content-Type","application/json");
  const result = await fetch(API+"/rest/v1/"+table+query,{...init,headers,signal:AbortSignal.timeout(6000)});
  if (!result.ok) throw Error("Notification storage returned "+result.status);
@@ -59,9 +82,10 @@ async function manageDevice(req, body) {
  const bearer = req.headers.get("Authorization");
  if (!bearer?.startsWith("Bearer ")) return response(401,{error:"Please sign in to HQ."});
  const key = serviceKey();
- if (!key) return response(503,{error:"Notification storage unavailable."});
+ const publishableKey = projectKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY", "sb_publishable_");
+ if (!PROJECT_CONFIGURED || !key || !publishableKey) return response(503,{error:"Notification storage unavailable."});
  try {
-  const user = await fetch(API+"/auth/v1/user",{headers:{apikey:key,Authorization:bearer},signal:AbortSignal.timeout(6000)});
+  const user = await fetch(API+"/auth/v1/user",{headers:{apikey:publishableKey,Authorization:bearer},signal:AbortSignal.timeout(6000)});
   if (!user.ok) return response(user.status === 401 || user.status === 403 ? 401 : 503,{error:"Could not verify the HQ session."});
   if ((await user.json()).id !== OWNER_ID) return response(403,{error:"This workspace is private."});
   if (body.action === "key") return response(200,{publicKey:(await signingKeys(key,true)).public_key});
@@ -135,8 +159,7 @@ async function saveWebsiteEnquiry(key, submissionId, fields, payload) {
  const input = new TextEncoder().encode(JSON.stringify([ORIGIN, fields]));
  const fingerprint = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", input)));
  const url = API + "/rest/v1/swaymark_items";
- const headers = new Headers({apikey:key, "Content-Type":"application/json"});
- if (key.startsWith("eyJ")) headers.set("Authorization", "Bearer " + key);
+ const headers = serviceHeaders(key, {"Content-Type":"application/json"});
  headers.set("Prefer", "resolution=ignore-duplicates,return=representation");
 
  // The primary key decides which concurrent request owns the insert and notifications.
@@ -185,18 +208,19 @@ Deno.serve(async req=>{
  const secretName=submissionId ? "SWAYMARK_HQ_TURNSTILE_SECRET" : "SWAYMARK_TURNSTILE_SECRET";
  const secret=clean(Deno.env.get(secretName),500);
  if(!secret)return response(503,{ok:false,error:"App intake is not activated"});
+ const key=serviceKey();
+ if(!PROJECT_CONFIGURED||!key)return response(503,{ok:false,error:"App storage unavailable"});
  let check;try{
  const r=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({secret,response:token})});
  if(!r.ok)throw Error("unavailable");check=await r.json();
  }catch{return response(503,{ok:false,error:"Security check unavailable"});}
  if(!check?.success||check.hostname!=="swaymark.pages.dev"||check.action!=="swaymark_contact")return response(403,{ok:false,error:"Security check failed"});
- const key=serviceKey();
- if(!key)return response(503,{ok:false,error:"App storage unavailable"});
+
  const fields={name,email,business,service,timeframe,message};
  const payload={...fields,source:"Website",status:"New",followup:"",notes:message,consentAt:new Date().toISOString(),sourceWebsite:ORIGIN};
  try{
  if(submissionId)return await saveWebsiteEnquiry(key,submissionId,fields,payload);
- const r=await fetch(API+"/rest/v1/swaymark_items",{method:"POST",headers:{"apikey":key,"Content-Type":"application/json","Prefer":"return=minimal"},body:JSON.stringify({owner_id:OWNER_ID,kind:"enquiries",payload})});
+ const r=await fetch(API+"/rest/v1/swaymark_items",{method:"POST",headers:serviceHeaders(key,{"Content-Type":"application/json","Prefer":"return=minimal"}),body:JSON.stringify({owner_id:OWNER_ID,kind:"enquiries",payload})});
  if(!r.ok){console.error("Enquiry save status",r.status);return response(503,{ok:false,error:"App sync unavailable"});}
  EdgeRuntime.waitUntil(notifyDevices(key).catch(()=>console.warn("Device alerts unavailable")));
  return response(201,{ok:true,synced:true});

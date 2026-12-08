@@ -1,8 +1,12 @@
 /* SWAYMARK HQ 2.0 - agency and website operations. Standalone desktop module.
    This client accesses ONLY the owner-protected swaymark_items table. */
-const API="https://glopetsbjaoxutjghgdo.supabase.co";
-const KEY="sb_publishable_PCwNwdUBSUdq3tZbSbVTPg_3q7W8Sm6";
-const SESSION="swaymark_hq_auth_v2";
+const HQ_PREVIEW_ORIGIN="https://codex-hq-business-preview.swaymark.pages.dev";
+const HQ_ENABLED=window.location?.origin===HQ_PREVIEW_ORIGIN;
+const API="https://wmawuzjusnwsulpmdxpc.supabase.co";
+const KEY="sb_publishable_CU1CqbT3gDwFz_x2kcp4oA_pkTRv9KT";
+const SESSION_PREFIX="swaymark_hq_auth_v3:";
+const SESSION=SESSION_PREFIX+new URL(API).hostname;
+const LEGACY_SESSION="swaymark_hq_auth_v2";
 const F={
  websites:{title:"Websites",single:"website",cols:["name","url","clientId","platform","status","domainExpiry"],fields:[
  ["name","Website name","text",1],["url","Website URL","url",1],["clientId","Client","client"],
@@ -134,7 +138,19 @@ function cls(s){if(["Done","Completed","Published","Active","Paid","Confirmed","
 function chip(s){return '<span class="chip '+cls(s)+'">'+e(s||"—")+'</span>';}
 function urlLink(u,label){try{const x=new URL(u);return ["https:","http:"].includes(x.protocol)?'<a href="'+e(x.href)+'" target="_blank" rel="noopener noreferrer" class="simple-link">'+e(label||x.hostname)+' ↗</a>':"";}catch{return "";}}
 function notice(t,isError=false){let el=$("#hq-notice");if(!el){el=document.createElement("div");el.id="hq-notice";document.body.append(el);}el.textContent=String(t);el.className="notice show"+(isError?" error":"");clearTimeout(notice.timer);notice.timer=setTimeout(()=>el.classList.remove("show"),4500);}
-function storeSession(v){S.session=v;if(v)sessionStorage.setItem(SESSION,JSON.stringify(v));else sessionStorage.removeItem(SESSION);}
+function storeSession(v){
+ S.session=v;
+ try {
+  if(v)sessionStorage.setItem(SESSION,JSON.stringify(v));
+  else sessionStorage.removeItem(SESSION);
+ }catch{}
+}
+function readStoredSession(){
+ for(const key of Object.keys(sessionStorage)){
+  if(key===LEGACY_SESSION||(key.startsWith(SESSION_PREFIX)&&key!==SESSION))sessionStorage.removeItem(key);
+ }
+ return JSON.parse(sessionStorage.getItem(SESSION)||"null");
+}
 async function readResponse(r){const t=await r.text();let v;try{v=t?JSON.parse(t):null;}catch{v={message:t.slice(0,180)}}if(!r.ok)throw Error(v?.error_description||v?.msg||v?.message||"Request failed "+r.status);return v;}
 async function passwordLogin(email,password){const r=await fetch(API+"/auth/v1/token?grant_type=password",{method:"POST",headers:{"apikey":KEY,"Content-Type":"application/json"},body:JSON.stringify({email,password})});const x=await readResponse(r);if(!x.access_token||!x.refresh_token)throw Error("Missing sign-in tokens.");storeSession({access:x.access_token,refresh:x.refresh_token,email:x.user?.email||email,id:x.user?.id||"",expires:Date.now()+(x.expires_in||3600)*1000});}
 let refreshing=null;
@@ -316,7 +332,22 @@ document.addEventListener("input",ev=>{if(ev.target.matches("[data-search]")){S.
 document.addEventListener("change",ev=>{if(ev.target.matches("[data-filter]")){S.filter=ev.target.value;render();}});
 document.addEventListener("submit",async ev=>{if(ev.target.id!=="login")return;ev.preventDefault();const data=new FormData(ev.target);const button=ev.target.querySelector("button[type=submit]");button.disabled=true;button.textContent="Signing in…";try{await passwordLogin(String(data.get("email")||"").trim(),String(data.get("password")||""));await fetchItems();notice("Welcome to SWAYMARK HQ.");}catch(err){storeSession(null);$("#login-error").textContent=err.message||"Could not sign in.";button.disabled=false;button.textContent="Sign in to SWAYMARK HQ →";}});
 document.addEventListener("keydown",ev=>{if(ev.key==="/"&&!["INPUT","TEXTAREA"].includes(document.activeElement?.tagName)){const x=$("[data-search]");if(x){ev.preventDefault();x.focus();}}});
-(async()=>{if(window.location?.hash==="#enquiries")S.page="enquiries";try{const x=JSON.parse(sessionStorage.getItem(SESSION)||"null");if(x?.access&&x?.refresh&&x?.id){S.session=x;if(Date.now()>x.expires-60000)await renewSession();}}catch{storeSession(null);}render();if(S.session)await fetchItems();})();
+(async()=>{
+ if(!HQ_ENABLED){
+  $("#root")?.replaceChildren("This HQ preview is available at its approved address.");
+  return;
+ }
+ if(window.location?.hash==="#enquiries")S.page="enquiries";
+ try{
+  const x=readStoredSession();
+  if(x?.access&&x?.refresh&&x?.id){
+   S.session=x;
+   if(Date.now()>x.expires-60000)await renewSession();
+  }
+ }catch{storeSession(null);}
+ render();
+ if(S.session)await fetchItems();
+})();
 
 /* SWAYMARK HQ background enquiry checker (new leads only). */
 let enquiryPollBusy=false;
