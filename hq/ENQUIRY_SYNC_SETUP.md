@@ -27,7 +27,7 @@ A new enquiry schedules a Gmail alert and any enabled HQ device alerts after the
 
 1. Enable the Gmail API in the Google Cloud project owned by swaymark.studio@gmail.com. Use the Gmail send-only permission (`https://www.googleapis.com/auth/gmail.send`) and authorize offline access under that mailbox.
 2. Store the OAuth client ID, client secret and refresh token as `SWAYMARK_GMAIL_CLIENT_ID`, `SWAYMARK_GMAIL_CLIENT_SECRET` and `SWAYMARK_GMAIL_REFRESH_TOKEN` in the existing HQ Edge Function environment. Keep credentials out of Git and chat.
-3. Verify that the same production project and the existing `SWAYMARK_TURNSTILE_SECRET` are configured. Preserve the HQ owner's Supabase user ID when changing their sign-in email so the account keeps its existing enquiries, settings and access policies.
+3. Set `SWAYMARK_HQ_TURNSTILE_SECRET` to the business-owned widget secret for the current contact form. Keep `SWAYMARK_TURNSTILE_SECRET` available for legacy visitors during rollout.
 
 ## Verify before publishing
 
