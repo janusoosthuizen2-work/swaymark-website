@@ -456,6 +456,11 @@ img { display: block; }
 .profile-art::after { content: ''; position: absolute; border: 1px solid rgba(8,30,18,.14); width: 570px; height: 570px; border-radius: 50%; }
 .profile-art span { font-size: clamp(10rem, 23vw, 23rem); font-weight: 850; line-height: .7; letter-spacing: -.13em; color: #243b2c; padding-right: 20px; transform: rotate(-10deg); }
 .profile-art-tag { position: absolute; z-index: 1; left: 22px; bottom: 22px; padding: 16px 20px; border-radius: 13px; background: var(--ink); color: #fff; font-size: .8rem; font-weight: 740; }
+.founder-portrait { margin: 0; width: min(100%, 450px); min-width: 0; overflow: hidden; border-radius: 28px; background: var(--ink); }
+.founder-portrait img { display: block; width: 100%; height: auto; background: #d6d0c1; }
+.founder-portrait figcaption { display: grid; gap: 4px; padding: 16px 22px 18px; color: #fff; }
+.founder-portrait figcaption strong { font-size: 1rem; line-height: 1.3; }
+.founder-portrait figcaption span { font-size: .8rem; line-height: 1.4; color: #cbe69f; }
 .about-layout h2 { font-size: clamp(2.5rem, 4.1vw, 4.4rem); line-height: 1.09; letter-spacing: -.07em; margin: 15px 0 25px; }
 .about-layout p { color: #5e6d61; font-size: 1rem; line-height: 1.84; }
 .values-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
