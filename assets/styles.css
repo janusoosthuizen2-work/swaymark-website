@@ -780,3 +780,16 @@ body { background: #f8f9f3; }
 .perth-metrics dd { margin: 0; color: #11221b; font-size: clamp(1.35rem, 3vw, 2.15rem); font-weight: 800; line-height: 1.1; }
 .perth-metrics p { margin: 12px 0 0; font-size: .77rem; line-height: 1.55; color: #415449; }
 .perth-public-links { display: flex; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 18px; }
+
+/* Public website captures for the Perth case study. */
+.perth-gallery { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: clamp(16px, 3.2vw, 40px); background: #eff4eb; border-top: 1px solid #d7e2d0; }
+.perth-gallery figure { margin: 0; overflow: hidden; border: 1px solid #d7e2d0; border-radius: 14px; background: #fff; }
+.perth-gallery img { width: 100%; height: auto; display: block; }
+.perth-gallery figcaption { padding: 13px 16px; font-size: .85rem; line-height: 1.45; color: #415449; }
+.perth-gallery figcaption strong { display: block; color: #11221b; }
+@media (max-width: 640px) { .perth-gallery { grid-template-columns: minmax(0, 1fr); gap: 14px; } }
+.perth-case { grid-template-areas: "copy proof" "gallery gallery"; }
+.perth-case > .project-copy { grid-area: copy; }
+.perth-case > .perth-proof { grid-area: proof; }
+.perth-case > .perth-gallery { grid-area: gallery; }
+@media (max-width: 850px) { .perth-case { grid-template-areas: "copy" "gallery" "proof"; } }
